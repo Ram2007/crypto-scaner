@@ -216,3 +216,4 @@ except Exception as e:
     print("scan error:", e, flush=True)
     telegram(f"Gainers scanner error: {e}")
 save()
+
