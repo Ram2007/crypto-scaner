@@ -5,9 +5,9 @@ import requests
 
 BASE = "https://data-api.binance.vision/api/v3"
 
-MIN_CHANGE = 15.0          # 24h gain range, %
+MIN_CHANGE = 10.0          # 24h gain range, %
 MAX_CHANGE = 30.0
-MIN_VOLUME = 2_000_000     # minimum 24h volume, USDT
+MIN_VOLUME = 5_000_00     # minimum 24h volume, USDT
 LOOKBACK_1H = 50           # 1h candles that define resistance
 VOL_MULT = 1.5             # breakout candle volume vs 20-candle average
 MAX_WICK = 0.5             # max upper wick as share of candle range
