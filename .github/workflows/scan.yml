@@ -24,8 +24,15 @@ jobs:
 
       - run: pip install requests
 
-      - name: Run scanner
+      - name: Run long scanner
         run: python gainers_gh.py
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TEST: "0"
+
+      - name: Run short scanner
+        run: python gainers_short.py
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -36,5 +43,5 @@ jobs:
         run: |
           git config user.name "scanner-bot"
           git config user.email "scanner-bot@users.noreply.github.com"
-          git add state.json
+          git add state.json state_short.json
           git diff --cached --quiet || (git commit -m "update state" && git pull --rebase && git push)
