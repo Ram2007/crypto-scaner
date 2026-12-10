@@ -32,6 +32,14 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <div class="c"><div class="s">Realized P/L</div><div class="big" id="re">–</div></div>
 <div class="c"><div class="s">Win rate</div><div class="big" id="wr">–</div></div>
 </div>
+<div class="row" style="margin-top:14px;align-items:center"><span class="s">Move threshold (24h)</span><span id="ths"></span></div>
+<div class="grid">
+<div class="c"><div class="s">Coins up <span class="th">10</span>%+</div><div class="big g" id="up">–</div><div class="s" id="upx"></div></div>
+<div class="c"><div class="s">Coins down <span class="th">10</span>%+</div><div class="big r" id="dn">–</div><div class="s" id="dnx"></div></div>
+</div>
+<h2>TOP MOVERS (24h, volume 5M+)</h2>
+<div class="grid"><div class="c" id="tg"></div><div class="c" id="tl"></div></div>
+<div class="row" style="margin-top:14px;align-items:center"><span class="s">Show trades</span><span id="flt"></span></div>
 <h2>OPEN TRADES</h2><div id="open"></div>
 <h2>CLOSED TRADES</h2><div id="hist"></div>
 <script>
@@ -61,7 +69,9 @@ async function loadPrices(){
     (await r.json()).forEach(x=>P[x.symbol]=+x.price);}catch(e){}}
 }
 function render(){
-  const A=S.act,H=S.his.slice().reverse();let un=0;
+  const m=x=>FL==='all'||x.side===FL;
+  const A=S.act.filter(m),H=S.his.filter(m).reverse();let un=0;
+  $('flt').innerHTML=['all','long','short'].map(x=>`<button style="padding:4px 8px;margin-left:4px;${x===FL?'border-color:var(--tx)':''}" onclick="setFL('${x}')">${x[0].toUpperCase()+x.slice(1)}</button>`).join('');
   $('n').textContent=A.length;
   $('open').innerHTML=A.length?A.map(t=>{
     const sh=t.side==='short',p=P[t.sym];
@@ -80,6 +90,31 @@ function render(){
   $('hist').innerHTML=H.length?H.slice(0,60).map(h=>`<div class="c"><div class="row"><span><b>${esc(h.sym)}</b>${tag(h.side)}</span><span class="${cl(h.pnl)}">${sg(h.pct)}% · ${sg(h.pnl)} $</span></div>
     <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)} · ${dt(h.closed)}</div></div>`).join(''):'<p class="mu">No closed trades yet</p>';
 }
-async function refresh(){await loadState();await loadPrices();render();}
+const SKIP=new Set("USDT USDC DAI FDUSD TUSD USDE USDS PYUSD USDD BUSD USDP GUSD FRAX LUSD USD1 RLUSD USDG BFUSD USDF USDY EURC EURT AEUR EUR USDC.E XUSD AUSD UST USTC WBTC WETH WBNB WEETH WSTETH STETH CBBTC CBETH RETH BTCB TBTC WTRX WAVAX WBETH WEOS WSOL".split(" "));
+let FL='all';function setFL(x){FL=x;render();}
+let TH=10,D=null;
+try{TH=+localStorage.getItem('th')||10;}catch(e){}
+function setTH(x){TH=x;try{localStorage.setItem('th',x);}catch(e){}calcMarket();}
+function calcMarket(){
+  document.querySelectorAll('.th').forEach(e=>e.textContent=TH);
+  $('ths').innerHTML=[5,10,15,20,30].map(x=>`<button style="padding:4px 8px;margin-left:4px;${x===TH?'border-color:var(--tx)':''}" onclick="setTH(${x})">${x}%</button>`).join('');
+  if(!D){$('upx').textContent=$('dnx').textContent='Binance data unavailable';return;}
+  const up=D.filter(t=>+t.priceChangePercent>=TH),dn=D.filter(t=>+t.priceChangePercent<=-TH);
+  const f=a=>a.filter(t=>+t.quoteVolume>=5e6).length;
+  $('up').textContent=f(up);$('upx').textContent='of '+up.length+' total (volume 5M+ USDT)';
+  $('dn').textContent=f(dn);$('dnx').textContent='of '+dn.length+' total (volume 5M+ USDT)';
+  const liq=D.filter(t=>+t.quoteVolume>=5e6).sort((a,b)=>b.priceChangePercent-a.priceChangePercent);
+  const li=(a,c)=>a.map(t=>`<div class="row s"><span>${esc(t.symbol.slice(0,-4))}</span><span class="${c}">${sg(+t.priceChangePercent)}%</span></div>`).join('');
+  $('tg').innerHTML='<div class="s">Top gainers</div>'+li(liq.slice(0,5),'g');
+  $('tl').innerHTML='<div class="s">Top losers</div>'+li(liq.slice(-5).reverse(),'r');
+}
+async function loadMarket(){
+  try{
+    const r=await fetch('https://data-api.binance.vision/api/v3/ticker/24hr');
+    D=(await r.json()).filter(t=>t.symbol.endsWith('USDT')&&!SKIP.has(t.symbol.slice(0,-4).toUpperCase()));
+  }catch(e){D=null;}
+  calcMarket();
+}
+async function refresh(){await Promise.all([loadMarket(),loadState()]);await loadPrices();render();}
 refresh();setInterval(async()=>{await loadPrices();render();},30000);setInterval(refresh,120000);
 </script></body></html>
