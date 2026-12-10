@@ -32,6 +32,7 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <div class="c"><div class="s">Realized P/L</div><div class="big" id="re">–</div></div>
 <div class="c"><div class="s">Win rate</div><div class="big" id="wr">–</div></div>
 </div>
+<div class="grid" id="maj"></div>
 <div class="row" style="margin-top:14px;align-items:center"><span class="s">Move threshold (24h)</span><span id="ths"></span></div>
 <div class="grid">
 <div class="c"><div class="s">Coins up <span class="th">10</span>%+</div><div class="big g" id="up">–</div><div class="s" id="upx"></div></div>
@@ -40,8 +41,9 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <h2>TOP MOVERS (24h, volume 5M+)</h2>
 <div class="grid"><div class="c" id="tg"></div><div class="c" id="tl"></div></div>
 <div class="row" style="margin-top:14px;align-items:center"><span class="s">Show trades</span><span id="flt"></span></div>
-<h2>OPEN TRADES</h2><div id="open"></div>
-<h2>CLOSED TRADES</h2><div id="hist"></div>
+<div id="tabs" style="display:flex;gap:8px;margin:16px 0 10px"></div>
+<div id="open"></div>
+<div id="hist"></div>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -89,9 +91,12 @@ function render(){
   $('wr').textContent=H.length?Math.round(w/H.length*100)+'% ('+H.length+')':'–';
   $('hist').innerHTML=H.length?H.slice(0,60).map(h=>`<div class="c"><div class="row"><span><b>${esc(h.sym)}</b>${tag(h.side)}</span><span class="${cl(h.pnl)}">${sg(h.pct)}% · ${sg(h.pnl)} $</span></div>
     <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)} · ${dt(h.closed)}</div></div>`).join(''):'<p class="mu">No closed trades yet</p>';
+  $('open').style.display=TAB==='open'?'':'none';$('hist').style.display=TAB==='closed'?'':'none';
+  $('tabs').innerHTML=[['open','Open ('+A.length+')'],['closed','Closed ('+H.length+')']].map(([k,l])=>`<button style="flex:1;padding:10px;${k===TAB?'border-color:var(--tx);font-weight:600':''}" onclick="setTAB('${k}')">${l}</button>`).join('');
 }
 const SKIP=new Set("USDT USDC DAI FDUSD TUSD USDE USDS PYUSD USDD BUSD USDP GUSD FRAX LUSD USD1 RLUSD USDG BFUSD USDF USDY EURC EURT AEUR EUR USDC.E XUSD AUSD UST USTC WBTC WETH WBNB WEETH WSTETH STETH CBBTC CBETH RETH BTCB TBTC WTRX WAVAX WBETH WEOS WSOL".split(" "));
-let FL='all';function setFL(x){FL=x;render();}
+let FL='all',TAB='open';function setFL(x){FL=x;render();}
+function setTAB(x){TAB=x;render();}
 let TH=10,D=null;
 try{TH=+localStorage.getItem('th')||10;}catch(e){}
 function setTH(x){TH=x;try{localStorage.setItem('th',x);}catch(e){}calcMarket();}
@@ -115,6 +120,18 @@ async function loadMarket(){
   }catch(e){D=null;}
   calcMarket();
 }
-async function refresh(){await Promise.all([loadMarket(),loadState()]);await loadPrices();render();}
-refresh();setInterval(async()=>{await loadPrices();render();},30000);setInterval(refresh,120000);
+async function loadMajors(){
+  const q=encodeURIComponent('["BTCUSDT","ETHUSDT"]'),u='https://data-api.binance.vision/api/v3/';
+  try{
+    const [a,b]=await Promise.all([fetch(u+'ticker/24hr?symbols='+q).then(r=>r.json()),
+      fetch(u+'ticker?windowSize=1h&symbols='+q).then(r=>r.json()).catch(()=>[])]);
+    const h1=Array.isArray(b)?b:[];
+    $('maj').innerHTML=a.map(t=>{const h=h1.find(x=>x.symbol===t.symbol),c24=+t.priceChangePercent,c1=h?+h.priceChangePercent:null;
+      return `<div class="c"><div class="row"><b>${esc(t.symbol.slice(0,-4))}</b><span>${(+t.lastPrice).toLocaleString(undefined,{maximumFractionDigits:2})}</span></div>
+      <div class="row s"><span>24h</span><span class="${cl(c24)}">${sg(c24)}%</span></div>
+      <div class="row s"><span>1h</span><span class="${c1===null?'':cl(c1)}">${c1===null?'–':sg(c1)+'%'}</span></div></div>`;}).join('');
+  }catch(e){$('maj').innerHTML='<div class="c s">BTC/ETH data unavailable</div>';}
+}
+async function refresh(){await Promise.all([loadMajors(),loadMarket(),loadState()]);await loadPrices();render();}
+refresh();setInterval(async()=>{loadMajors();await loadPrices();render();},30000);setInterval(refresh,120000);
 </script></body></html>
