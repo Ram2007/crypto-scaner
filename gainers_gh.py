@@ -8,7 +8,7 @@ BASE = "https://data-api.binance.vision/api/v3"
 # ---------- coin filters ----------
 MIN_CHANGE = 10.0          # 24h gain, % (above 10%)
 MAX_CHANGE = 10_000.0      # no upper cap
-MIN_VOLUME = 1000000     # 50 lakh, 24h volume in USDT
+MIN_VOLUME = 1000000       # 24h volume in USDT
 
 # ---------- 15m entry ----------
 LOOKBACK_15M = 50          # 15m candles that define the breakout high
@@ -22,7 +22,10 @@ RSI_LO, RSI_HI = 50, 75    # RSI in bullish zone, but not overbought
 # ---------- risk / exits ----------
 STOP_PCT = 0.05            # stop exactly 5% below entry
 TP_PCT = 0.10              # single take profit, 10% above entry
-BTC_DROP = 1.5             # no new entries if BTC fell this % in 4h
+
+# ---------- BTC safety check ----------
+BTC_DROP_4H = 1.5          # no new entries if last closed BTC 4h candle is down more than this %
+BTC_DROP_1H = 1.0          # no new entries if last closed BTC 1h candle is down more than this %
 
 # ---------- position sizing ----------
 PORTFOLIO_USD = 2000
@@ -233,11 +236,14 @@ def scan():
             print(sym, "manage error:", e, flush=True)
     save()
 
+    # BTC safety check: last closed 4h and 1h candles (close vs open)
     try:
-        b = closed_klines("BTCUSDT", "1h", 6)
-        btc = (float(b[-1][4]) / float(b[-5][4]) - 1) * 100   # last 4 hours
+        b4 = closed_klines("BTCUSDT", "4h", 3)
+        b1 = closed_klines("BTCUSDT", "1h", 3)
+        btc4 = (float(b4[-1][4]) / float(b4[-1][1]) - 1) * 100
+        btc1 = (float(b1[-1][4]) / float(b1[-1][1]) - 1) * 100
     except Exception:
-        btc = 0.0
+        btc4 = btc1 = 0.0
 
     r = requests.get(f"{BASE}/ticker/24hr", timeout=30)
     r.raise_for_status()
@@ -253,11 +259,11 @@ def scan():
         if vol >= MIN_VOLUME and MIN_CHANGE <= chg <= MAX_CHANGE:
             cands.append((s, chg, vol))
     cands.sort(key=lambda x: x[1], reverse=True)
-    print(f"BTC4h {btc:+.1f}% | {len(cands)} gainers:",
+    print(f"BTC 4h {btc4:+.1f}% | 1h {btc1:+.1f}% | {len(cands)} gainers:",
           [(s, round(c, 1)) for s, c, v in cands],
           "| open:", list(active), flush=True)
 
-    if btc < -BTC_DROP:
+    if btc4 < -BTC_DROP_4H or btc1 < -BTC_DROP_1H:
         print("BTC falling, no new entries", flush=True)
         return
 
@@ -302,7 +308,7 @@ def scan():
             telegram(
                 f"{sym} BREAKOUT\n"
                 f"24h: +{chg:.1f}% | Vol: {vol / 1e6:.1f}M USDT\n"
-                f"BTC 4h: {btc:+.1f}%\n"
+                f"BTC 4h: {btc4:+.1f}% | 1h: {btc1:+.1f}%\n"
                 f"15m 50-candle high: {p(lvl)}\n"
                 f"Entry ref (15m close): {p(close)}\n"
                 f"Stop: {p(stop)} (-{STOP_PCT * 100:.0f}%)\n"
