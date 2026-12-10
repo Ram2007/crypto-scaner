@@ -1,18 +1,35 @@
-import json
+,
+ import json
 import os
 import time
 import requests
 
 BASE = "https://data-api.binance.vision/api/v3"
 
-MIN_CHANGE = 10.0          # 24h gain range, %
-MAX_CHANGE = 30.0
-MIN_VOLUME = 5_000_00     # minimum 24h volume, USDT
-LOOKBACK_1H = 50           # 1h candles that define resistance
-VOL_MULT = 1.5             # breakout candle volume vs 20-candle average
-MAX_WICK = 0.5             # max upper wick as share of candle range
-TP1_R, TP2_R = 1.0, 2.0
+# ---------- coin filters ----------
+MIN_CHANGE = 10.0          # 24h gain, % (above 10%)
+MAX_CHANGE = 10_000.0      # no upper cap
+MIN_VOLUME = 5_000_00     # 50 lakh, 24h volume in USDT
+
+# ---------- 15m entry ----------
+LOOKBACK_15M = 50          # 15m candles that define the breakout high
+
+# ---------- 1h trend ----------
+HH_COUNT = 3               # last 3 swing highs on 1h must keep rising
+
+# ---------- 5m confirmation ----------
+RSI_LO, RSI_HI = 50, 75    # RSI in bullish zone, but not overbought
+
+# ---------- risk / exits ----------
+STOP_PCT = 0.05            # stop exactly 5% below entry
+TP_PCT = 0.10              # single take profit, 10% above entry
 BTC_DROP = 1.5             # no new entries if BTC fell this % in 4h
+
+# ---------- position sizing ----------
+PORTFOLIO_USD = 2000
+TRADE_USD = 200
+MAX_OPEN = PORTFOLIO_USD // TRADE_USD   # 10 trades at once
+
 STATE_FILE = "state.json"
 
 STABLES = {
@@ -57,6 +74,9 @@ except Exception:
 active = state.get("active", {})
 alerted = state.get("alerted", [])
 
+# drop any old-format trades from earlier versions
+active = {k: v for k, v in active.items() if "tp_px" in v and "qty" in v}
+
 
 def save():
     with open(STATE_FILE, "w") as f:
@@ -71,40 +91,108 @@ def closed_klines(sym, interval, limit):
     return [c for c in r.json() if c[6] < now_ms]     # finished candles only
 
 
-def resistance_at(k1h, t):
-    hist = [c for c in k1h if c[6] < t][-LOOKBACK_1H:]
-    if len(hist) < LOOKBACK_1H:
-        return None
-    return max(float(c[2]) for c in hist)
+# =====================================================================
+# Indicators
+# =====================================================================
+
+def ema(vals, n):
+    if len(vals) < n:
+        return [None] * len(vals)
+    k = 2 / (n + 1)
+    e = sum(vals[:n]) / n
+    out = [None] * (n - 1) + [e]
+    for v in vals[n:]:
+        e = v * k + e * (1 - k)
+        out.append(e)
+    return out
 
 
-def quality_ok(k15, i):
-    c = k15[i]
-    o, h, l, cl = float(c[1]), float(c[2]), float(c[3]), float(c[4])
-    rng = h - l
-    prev = [float(x[7]) for x in k15[i - 20:i]]
-    if rng <= 0 or len(prev) < 20:
-        return False
-    wick = (h - max(o, cl)) / rng
-    return wick <= MAX_WICK and float(c[7]) >= VOL_MULT * sum(prev) / 20
+def rsi_series(vals, n=14):
+    out = [None] * len(vals)
+    if len(vals) <= n:
+        return out
+    g = ls = 0.0
+    for i in range(1, n + 1):
+        d = vals[i] - vals[i - 1]
+        g += max(d, 0)
+        ls += max(-d, 0)
+    ag, al = g / n, ls / n
+    out[n] = 100.0 if al == 0 else 100 - 100 / (1 + ag / al)
+    for i in range(n + 1, len(vals)):
+        d = vals[i] - vals[i - 1]
+        ag = (ag * (n - 1) + max(d, 0)) / n
+        al = (al * (n - 1) + max(-d, 0)) / n
+        out[i] = 100.0 if al == 0 else 100 - 100 / (1 + ag / al)
+    return out
 
 
-def entry_signal(k15, k1h):
+def obv_series(k5):
+    out = [0.0]
+    for i in range(1, len(k5)):
+        c, pc, v = float(k5[i][4]), float(k5[i - 1][4]), float(k5[i][5])
+        out.append(out[-1] + (v if c > pc else -v if c < pc else 0.0))
+    return out
+
+
+# =====================================================================
+# Entry filters
+# =====================================================================
+
+def entry_signal(k15):
+    """15m: latest closed candle closes above the high of the previous 50.
+    Returns (candle_time, breakout_level, entry_close, stop)."""
     i = len(k15) - 1
-    if i < 20:
+    if i < LOOKBACK_15M:
         return None
-    lvl = resistance_at(k1h, k15[i][0])
-    if lvl is None:
-        return None
-    c, l = float(k15[i][4]), float(k15[i][3])
-    if c > lvl and float(k15[i - 1][4]) <= lvl and quality_ok(k15, i):
-        return k15[i][0], lvl, c, max(lvl, l) * 0.997
+    lvl = max(float(c[2]) for c in k15[i - LOOKBACK_15M:i])
+    c = float(k15[i][4])
+    if c > lvl:
+        return k15[i][0], lvl, c, c * (1 - STOP_PCT)   # strict 5% stop
     return None
 
 
+def uptrend_1h(k1h):
+    """1h: the last HH_COUNT swing highs are rising (higher highs)."""
+    highs = [float(c[2]) for c in k1h]
+    pivots = []
+    for i in range(2, len(highs) - 2):
+        if (highs[i] > highs[i - 1] and highs[i] > highs[i - 2]
+                and highs[i] > highs[i + 1] and highs[i] > highs[i + 2]):
+            pivots.append(highs[i])
+    if len(pivots) < HH_COUNT:
+        return False
+    last = pivots[-HH_COUNT:]
+    return all(last[j] < last[j + 1] for j in range(len(last) - 1))
+
+
+def buy_5m(k5):
+    """5m state check: trend, momentum and volume all bullish right now."""
+    closes = [float(c[4]) for c in k5]
+    e9, e20 = ema(closes, 9), ema(closes, 20)
+    e12, e26 = ema(closes, 12), ema(closes, 26)
+    macd = [a - b for a, b in zip(e12, e26) if a is not None and b is not None]
+    sig = ema(macd, 9)
+    rs = rsi_series(closes)
+    obv = obv_series(k5)
+    obv_e = ema(obv, 9)
+    if (len(rs) < 4 or None in (e9[-1], e20[-1], rs[-1], rs[-4], obv_e[-1])
+            or not sig or sig[-1] is None):
+        return False
+    return (closes[-1] > e20[-1] and e9[-1] > e20[-1]
+            and RSI_LO < rs[-1] < RSI_HI and rs[-1] > rs[-4]
+            and macd[-1] > sig[-1]
+            and obv[-1] > obv_e[-1])
+
+
+# =====================================================================
+# Trade management
+# =====================================================================
+
 def finish(sym, t, msg, px):
-    r = (px - t["entry"]) / t["risk"]
-    telegram(f"{sym} {msg}\nEntry {p(t['entry'])} -> {p(px)} ({r:+.2f}R)")
+    pct = (px / t["entry"] - 1) * 100
+    pnl = (px - t["entry"]) * t["qty"]
+    telegram(f"{sym} {msg}\nEntry {p(t['entry'])} -> {p(px)} "
+             f"({pct:+.2f}% | {pnl:+.2f} USD)")
 
 
 def manage(sym, t):
@@ -113,22 +201,15 @@ def manage(sym, t):
     for c in [x for x in k if x[0] > t["last"]]:
         t["last"] = c[0]
         h, l, cl = float(c[2]), float(c[3]), float(c[4])
-        if l <= t["stop"]:          # stop is checked before targets (cautious)
-            finish(sym, t, "TRAILING/BREAKEVEN STOP HIT (rest of position)"
-                   if t["tp1"] else "STOP HIT", t["stop"])
+        if l <= t["stop"]:          # stop is checked first (cautious)
+            finish(sym, t, "STOP HIT", t["stop"])
             return False
         if cl < t["level"]:
-            finish(sym, t, "EXIT: closed back below resistance", cl)
+            finish(sym, t, "EXIT: closed back below breakout level", cl)
             return False
-        if not t["tp1"] and h >= t["tp1_px"]:
-            t["tp1"] = True
-            t["stop"] = max(t["stop"], t["entry"])
-            telegram(f"{sym} TP1 HIT ({p(t['tp1_px'])})\n"
-                     f"Take half off, move stop to breakeven {p(t['entry'])}.\n"
-                     f"TP2 reference: {p(t['tp2_px'])}. Trail the rest under "
-                     f"the previous 15m low.")
-        if t["tp1"]:
-            t["stop"] = max(t["stop"], l)     # trail under last 15m low
+        if h >= t["tp_px"]:
+            finish(sym, t, f"TARGET HIT (+{TP_PCT * 100:.0f}%)", t["tp_px"])
+            return False
     return True
 
 
@@ -170,14 +251,26 @@ def scan():
         return
 
     for sym, chg, vol in cands:
+        if len(active) >= MAX_OPEN:
+            print("Max open trades reached", flush=True)
+            break
         if sym in active:
             continue
         try:
+            # Step 1: 15m breakout of 50-candle high
             k15 = closed_klines(sym, "15m", 60)
-            k1h = closed_klines(sym, "1h", 80)
-            sig = entry_signal(k15, k1h)
+            sig = entry_signal(k15)
             if not sig:
                 continue
+            # Step 2: 1h higher highs
+            k1h = closed_klines(sym, "1h", 80)
+            if not uptrend_1h(k1h):
+                continue
+            # Step 3: 5m indicator confirmation
+            k5 = closed_klines(sym, "5m", 150)
+            if not buy_5m(k5):
+                continue
+
             bt, lvl, close, stop = sig
             key = f"{sym}|{bt}"
             if key in alerted:
@@ -186,25 +279,25 @@ def scan():
             risk = close - stop
             if risk <= 0:
                 continue
-            rp = risk / close * 100
+            qty = TRADE_USD / close
+            tp = close * (1 + TP_PCT)
             active[sym] = {
                 "entry": close, "stop": stop, "level": lvl, "risk": risk,
-                "tp1_px": close + TP1_R * risk,
-                "tp2_px": close + TP2_R * risk,
-                "tp1": False, "last": k15[-1][0],
+                "tp_px": tp, "qty": qty, "last": k15[-1][0],
             }
             save()
             telegram(
                 f"{sym} BREAKOUT\n"
                 f"24h: +{chg:.1f}% | Vol: {vol / 1e6:.1f}M USDT\n"
                 f"BTC 4h: {btc:+.1f}%\n"
-                f"1h resistance: {p(lvl)}\n"
+                f"15m 50-candle high: {p(lvl)}\n"
                 f"Entry ref (15m close): {p(close)}\n"
-                f"Stop: {p(stop)} ({rp:.1f}% risk)\n"
-                f"TP1 ({TP1_R}R): {p(close + TP1_R * risk)} - take half, "
-                f"stop to breakeven\n"
-                f"TP2 ref ({TP2_R}R): {p(close + TP2_R * risk)}\n"
-                f"Trail the rest under the previous 15m low."
+                f"Stop: {p(stop)} (-{STOP_PCT * 100:.0f}%)\n"
+                f"TP (+{TP_PCT * 100:.0f}%): {p(tp)}\n"
+                f"Exit if a 15m candle closes below {p(lvl)}\n"
+                f"Position: {TRADE_USD} USD (qty {qty:.6g})\n"
+                f"Max loss at stop: {TRADE_USD * STOP_PCT:.2f} USD | "
+                f"Profit at TP: {TRADE_USD * TP_PCT:.2f} USD"
             )
         except Exception as e:
             print(sym, "error:", e, flush=True)
