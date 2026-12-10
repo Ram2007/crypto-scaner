@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Gainers Monitor</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f1318">
+<style>
+:root{--bg:#0f1318;--card:#1a2028;--tx:#e8edf2;--mu:#8a96a3;--g:#2ecc71;--r:#ff5c5c;--b:#2a323c}
+@media(prefers-color-scheme:light){:root{--bg:#f3f5f8;--card:#fff;--tx:#161b22;--mu:#667085;--g:#12a150;--r:#d92d20;--b:#e3e8ee}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px system-ui,sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(16px,env(safe-area-inset-bottom))}
+h1{font-size:20px;margin:4px 0}h2{font-size:15px;color:var(--mu);margin:18px 0 8px}
+.top{display:flex;justify-content:space-between;align-items:center}
+button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-radius:8px;padding:8px 12px;font-size:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.c{background:var(--card);border:1px solid var(--b);border-radius:12px;padding:12px;margin-bottom:8px}
+.grid .c{margin:0}.big{font-size:20px;font-weight:600}
+.row{display:flex;justify-content:space-between;gap:8px}
+.s{font-size:12px;color:var(--mu);margin-top:4px}.mu{color:var(--mu)}
+.g{color:var(--g)}.r{color:var(--r)}
+.bar{position:relative;height:6px;border-radius:3px;margin:10px 0 4px;background:linear-gradient(90deg,var(--r),var(--b) 50%,var(--g))}
+.bar i{position:absolute;top:-4px;width:4px;height:14px;margin-left:-2px;border-radius:2px;background:var(--tx)}
+</style></head><body>
+<div class="top"><h1>Gainers Monitor</h1><button onclick="refresh()">Refresh</button></div>
+<div class="s" id="upd">Loading…</div>
+<div class="grid">
+<div class="c"><div class="s">Open trades</div><div class="big" id="n">0</div></div>
+<div class="c"><div class="s">Unrealized P/L</div><div class="big" id="un">–</div></div>
+<div class="c"><div class="s">Realized P/L</div><div class="big" id="re">–</div></div>
+<div class="c"><div class="s">Win rate</div><div class="big" id="wr">–</div></div>
+</div>
+<h2>OPEN TRADES</h2><div id="open"></div>
+<h2>CLOSED TRADES</h2><div id="hist"></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fp=x=>x>=1?x.toFixed(4):String(Number(x.toPrecision(4)));
+const sg=x=>(x>=0?'+':'')+x.toFixed(2);
+const cl=x=>x>=0?'g':'r';
+const dt=ms=>ms?new Date(ms).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+let S={active:{},history:[]},P={};
+async function loadState(){
+  try{const r=await fetch('state.json?t='+Date.now(),{cache:'no-store'});S=await r.json();
+    $('upd').textContent=S.updated?'Last change: '+dt(S.updated):'No trades yet';}
+  catch(e){$('upd').textContent='Cannot load state.json';}
+}
+async function loadPrices(){
+  const k=Object.keys(S.active||{});P={};
+  if(k.length){try{const r=await fetch('https://data-api.binance.vision/api/v3/ticker/price?symbols='+encodeURIComponent(JSON.stringify(k)));
+    (await r.json()).forEach(x=>P[x.symbol]=+x.price);}catch(e){}}
+}
+function render(){
+  const A=Object.entries(S.active||{}),H=(S.history||[]).slice().reverse();let un=0;
+  $('n').textContent=A.length;
+  $('open').innerHTML=A.length?A.map(([s,t])=>{
+    const p=P[s],pnl=p?(p-t.entry)*t.qty:null,pc=p?(p/t.entry-1)*100:null;
+    if(pnl!==null)un+=pnl;
+    const pos=p?Math.max(0,Math.min(100,(p-t.stop)/(t.tp_px-t.stop)*100)):50;
+    return `<div class="c"><div class="row"><b>${esc(s)}</b><span class="${pnl===null?'':cl(pnl)}">${pnl===null?'…':sg(pc)+'% · '+sg(pnl)+' $'}</span></div>
+    <div class="bar"><i style="left:${pos}%"></i></div>
+    <div class="row s"><span>Stop ${fp(t.stop)}</span><span>Now ${p?fp(p):'…'}</span><span>TP ${fp(t.tp_px)}</span></div>
+    <div class="row s"><span>Entry ${fp(t.entry)}</span><span>Qty ${+t.qty.toPrecision(5)}</span><span>Exit below ${fp(t.level)}</span></div>
+    <div class="s">Opened ${dt(t.opened)}</div></div>`;}).join(''):'<p class="mu">No open trades</p>';
+  $('un').textContent=A.length?sg(un)+' $':'–';$('un').className='big '+(A.length?cl(un):'');
+  const re=H.reduce((a,h)=>a+h.pnl,0),w=H.filter(h=>h.pnl>0).length;
+  $('re').textContent=H.length?sg(re)+' $':'–';$('re').className='big '+(H.length?cl(re):'');
+  $('wr').textContent=H.length?Math.round(w/H.length*100)+'% ('+H.length+')':'–';
+  $('hist').innerHTML=H.length?H.slice(0,60).map(h=>`<div class="c"><div class="row"><b>${esc(h.sym)}</b><span class="${cl(h.pnl)}">${sg(h.pct)}% · ${sg(h.pnl)} $</span></div>
+    <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)} · ${dt(h.closed)}</div></div>`).join(''):'<p class="mu">No closed trades yet</p>';
+}
+async function refresh(){await loadState();await loadPrices();render();}
+refresh();setInterval(async()=>{await loadPrices();render();},30000);setInterval(refresh,120000);
+</script></body></html>
