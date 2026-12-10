@@ -2,12 +2,13 @@ import json
 import os
 import time
 import requests
+
 BASE = "https://data-api.binance.vision/api/v3"
 
 # ---------- coin filters ----------
 MIN_CHANGE = 10.0          # 24h gain, % (above 10%)
 MAX_CHANGE = 10_000.0      # no upper cap
-MIN_VOLUME = 5_000_00     # 50 lakh, 24h volume in USDT
+MIN_VOLUME = 5_000_000     # 50 lakh, 24h volume in USDT
 
 # ---------- 15m entry ----------
 LOOKBACK_15M = 50          # 15m candles that define the breakout high
@@ -71,14 +72,22 @@ except Exception:
     state = {}
 active = state.get("active", {})
 alerted = state.get("alerted", [])
+history = state.get("history", [])      # closed trades, shown in the dashboard
+updated = state.get("updated")          # ms timestamp of the last real change
 
 # drop any old-format trades from earlier versions
 active = {k: v for k, v in active.items() if "tp_px" in v and "qty" in v}
 
 
+def touch():
+    global updated
+    updated = int(time.time() * 1000)
+
+
 def save():
     with open(STATE_FILE, "w") as f:
-        json.dump({"active": active, "alerted": alerted[-500:]}, f)
+        json.dump({"active": active, "alerted": alerted[-500:],
+                   "history": history[-300:], "updated": updated}, f)
 
 
 def closed_klines(sym, interval, limit):
@@ -191,6 +200,10 @@ def finish(sym, t, msg, px):
     pnl = (px - t["entry"]) * t["qty"]
     telegram(f"{sym} {msg}\nEntry {p(t['entry'])} -> {p(px)} "
              f"({pct:+.2f}% | {pnl:+.2f} USD)")
+    history.append({"sym": sym, "msg": msg, "entry": t["entry"], "exit": px,
+                    "pct": round(pct, 3), "pnl": round(pnl, 3),
+                    "opened": t.get("opened"), "closed": int(time.time() * 1000)})
+    touch()
 
 
 def manage(sym, t):
@@ -282,7 +295,9 @@ def scan():
             active[sym] = {
                 "entry": close, "stop": stop, "level": lvl, "risk": risk,
                 "tp_px": tp, "qty": qty, "last": k15[-1][0],
+                "opened": int(time.time() * 1000),
             }
+            touch()
             save()
             telegram(
                 f"{sym} BREAKOUT\n"
