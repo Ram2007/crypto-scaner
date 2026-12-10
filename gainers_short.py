@@ -22,7 +22,8 @@ RSI_LO, RSI_HI = 25, 50    # RSI in bearish zone, but not oversold
 # ---------- risk / exits ----------
 STOP_PCT = 0.05            # stop exactly 5% above entry
 TP_PCT = 0.10              # single take profit, 10% below entry
-BTC_RISE = 1.5             # no new shorts if BTC rose this % in 4h
+BTC_RISE_4H = 1.5          # no new shorts if last closed BTC 4h candle is up more than this %
+BTC_RISE_1H = 1.0          # no new shorts if last closed BTC 1h candle is up more than this %
 
 # ---------- position sizing ----------
 PORTFOLIO_USD = 2000
@@ -230,11 +231,14 @@ def scan():
             print(sym, "manage error:", e, flush=True)
     save()
 
+    # BTC safety check: last closed 4h and 1h candles (close vs open)
     try:
-        b = closed_klines("BTCUSDT", "1h", 6)
-        btc = (float(b[-1][4]) / float(b[-5][4]) - 1) * 100   # last 4 hours
+        b4 = closed_klines("BTCUSDT", "4h", 3)
+        b1 = closed_klines("BTCUSDT", "1h", 3)
+        btc4 = (float(b4[-1][4]) / float(b4[-1][1]) - 1) * 100
+        btc1 = (float(b1[-1][4]) / float(b1[-1][1]) - 1) * 100
     except Exception:
-        btc = 0.0
+        btc4 = btc1 = 0.0
 
     r = requests.get(f"{BASE}/ticker/24hr", timeout=30)
     r.raise_for_status()
@@ -250,11 +254,11 @@ def scan():
         if vol >= MIN_VOLUME and -MAX_DROP <= chg <= -MIN_DROP:
             cands.append((s, chg, vol))
     cands.sort(key=lambda x: x[1])            # biggest losers first
-    print(f"BTC4h {btc:+.1f}% | {len(cands)} losers:",
+    print(f"BTC 4h {btc4:+.1f}% | 1h {btc1:+.1f}% | {len(cands)} losers:",
           [(s, round(c, 1)) for s, c, v in cands],
           "| open:", list(active), flush=True)
 
-    if btc > BTC_RISE:
+    if btc4 > BTC_RISE_4H or btc1 > BTC_RISE_1H:
         print("BTC rising, no new shorts", flush=True)
         return
 
@@ -296,7 +300,7 @@ def scan():
             telegram(
                 f"{sym} SHORT BREAKDOWN\n"
                 f"24h: {chg:.1f}% | Vol: {vol / 1e6:.1f}M USDT\n"
-                f"BTC 4h: {btc:+.1f}%\n"
+                f"BTC 4h: {btc4:+.1f}% | 1h: {btc1:+.1f}%\n"
                 f"15m 50-candle low: {p(lvl)}\n"
                 f"Entry ref (15m close): {p(close)}\n"
                 f"Stop (+{STOP_PCT * 100:.0f}%): {p(stop)}\n"
