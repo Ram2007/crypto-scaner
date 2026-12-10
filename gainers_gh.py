@@ -3,7 +3,6 @@
 import os
 import time
 import requests
-
 BASE = "https://data-api.binance.vision/api/v3"
 
 # ---------- coin filters ----------
