@@ -1,1 +1,1 @@
-{"active": {"FFUSDT": {"entry": 0.04955, "stop": 0.0520275, "level": 0.04956, "tp_px": 0.044594999999999996, "qty": 4036.326942482341, "last": 1796893200000, "opened": 1796894146722, "side": "short"}}, "alerted": ["FFUSDT|1796893200000"], "history": [], "updated": 1796894146722}
+{"active": {}, "alerted": ["FFUSDT|1796893200000"], "history": [{"sym": "FFUSDT", "msg": "SHORT EXIT: closed back above breakdown level", "entry": 0.04955, "exit": 0.04963, "pct": -0.161, "pnl": -0.323, "opened": 1796894146722, "closed": 1796895064109}], "updated": 1796895064109}
