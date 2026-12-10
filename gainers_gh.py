@@ -8,7 +8,7 @@ BASE = "https://data-api.binance.vision/api/v3"
 # ---------- coin filters ----------
 MIN_CHANGE = 10.0          # 24h gain, % (above 10%)
 MAX_CHANGE = 10_000.0      # no upper cap
-MIN_VOLUME = 5_000_000     # 50 lakh, 24h volume in USDT
+MIN_VOLUME = 5_000_00     # 50 lakh, 24h volume in USDT
 
 # ---------- 15m entry ----------
 LOOKBACK_15M = 50          # 15m candles that define the breakout high
