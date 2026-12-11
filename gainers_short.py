@@ -9,7 +9,24 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-BASE = "https://data-api.binance.vision/api/v3"  # market data from Spot only
+FUT_BASE = "https://fapi.binance.com/fapi/v1"          # USDT perpetuals (the ".P" pairs)
+SPOT_BASE = "https://data-api.binance.vision/api/v3"   # fallback only
+
+
+def _pick_base():
+    """Use Binance USDT-perpetual prices. If the futures API is unreachable from this
+    runner (for example HTTP 451 region block), fall back to spot and say so in the log."""
+    try:
+        r = requests.get(FUT_BASE + "/ping", timeout=4)
+        if r.status_code == 200:
+            return FUT_BASE
+        print(f"WARNING: futures price API returned {r.status_code}; using SPOT prices", flush=True)
+    except Exception as e:
+        print(f"WARNING: futures price API unreachable ({e}); using SPOT prices", flush=True)
+    return SPOT_BASE
+
+
+BASE = _pick_base()
 
 # exchange trading (Binance Futures). Off unless TRADING=1 is set in the workflow.
 try:
@@ -50,6 +67,9 @@ BTC_RISE_1H = 1.0          # no new shorts if BTC is up more than this % over 1 
 # ---------- position sizing ----------
 TRADE_USD = 200
 MAX_OPEN = 10              # open trades at a time
+
+# ---------- funding guard ----------
+NO_SHORT_FUNDING = -0.1    # skip SHORTS when funding is -0.1% or lower
 
 # ---------- speed ----------
 WORKERS = 16               # parallel Binance data requests
@@ -256,6 +276,22 @@ def sell_5m(k5):
             and obv[-1] < obv_e[-1])
 
 
+def funding_rates():
+    """Latest funding rate in % for every USDT perpetual, or None if unavailable."""
+    try:
+        r = SESSION.get(f"{FUT_BASE}/premiumIndex", timeout=(3, 10))
+        r.raise_for_status()
+        out = {}
+        for x in r.json():
+            v = x.get("lastFundingRate")
+            if v not in (None, ""):
+                out[x["symbol"]] = float(v) * 100
+        return out
+    except Exception as e:
+        print("funding rate data unavailable:", e, flush=True)
+        return None
+
+
 def btc_check():
     """BTC change on CLOSED 1h candles only. Returns (change_4h, change_1h) or None."""
     try:
@@ -378,7 +414,7 @@ def scan():
             return sym, True
 
     # BTC and the 24h ticker download while the open trades are being managed
-    bg = ThreadPoolExecutor(2)
+    bg = ThreadPoolExecutor(3)
     f_btc = bg.submit(btc_check)
     f_tick = bg.submit(lambda: SESSION.get(f"{BASE}/ticker/24hr", timeout=(3, 12)))
 
@@ -407,13 +443,16 @@ def scan():
         if vol >= MIN_VOLUME and -MAX_DROP <= chg <= -MIN_DROP:
             cands.append((s, chg, vol))
     cands.sort(key=lambda x: x[1])            # biggest losers first
+    n_before = len(cands)
+    # funding-rate filter removed
+    n_fund = n_before - len(cands)
     print(f"BTC closed 4h/1h: {btc} | {len(cands)} losers:",
           [(s, round(c, 1)) for s, c, v in cands],
           "| open:", list(active), flush=True)
 
     funnel.update(run=RUN_START, total=total, movers=len(cands), btc="ok", breakout=0,
                   dup=0, swing=0, m5=0, entered=0, failed=0, late=0)
-    funnel["funding_blocked"] = 0
+    funnel["funding_blocked"] = n_fund
     if btc is None:
         funnel["btc"] = "nodata"
         print("BTC data unavailable, no new shorts", flush=True)
