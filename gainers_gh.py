@@ -13,23 +13,18 @@ except ImportError:
 LIVE = os.environ.get("TRADING") == "1" and fx is not None
 
 # ---------- coin filters ----------
-MIN_CHANGE = 10.0          # 24h gain, % (above 10%)
+MIN_CHANGE = 10.0          # 24h gain, % (10% or more)
 MAX_CHANGE = 10_000.0      # no upper cap
-MIN_VOLUME = 100_000       # 24h volume in USDT
+MIN_VOLUME = 1_000_000     # 24h volume in USDT (above 1 million)
 
 # ---------- 15m entry ----------
 LOOKBACK_15M = 50          # 15m candles that define the breakout high
 
 # ---------- 1h trend ----------
-HH_COUNT = 3               # last 3 swing highs on 1h must keep rising
+SWING_N = 2                # 1h swing high = higher than 2 bars on each side
 
 # ---------- 5m confirmation ----------
 RSI_LO, RSI_HI = 50, 75    # RSI in bullish zone, but not overbought
-
-# ---------- support & resistance with breaks (15m) ----------
-SR_LEFT, SR_RIGHT = 15, 15   # pivot lookback, bars on each side
-SR_BREAK_BARS = 3            # break may have happened within the last 3 candles
-SR_VOL_OSC = 20              # volume oscillator must be above this (%) on the break
 
 # ---------- risk / exits ----------
 TP_PCT = 1.00              # final take profit, +100% above entry
@@ -37,14 +32,17 @@ LADDER_STEP = 5            # every +5% gain moves the stop up 5% (breakeven at +
 MAX_LOSS_PCT = 0.05        # hard stop: never lose more than 5% from entry
 # first stop (until +5%): the -5% hard stop, or a 15m candle CLOSING below the
 # breakout level, whichever comes first
-BTC_DROP = 1.5             # no new entries if BTC fell this % in 4h
+
+# ---------- BTC filter (closed 1h candles only) ----------
+BTC_DROP_4H = 1.5          # no new entries if BTC is down more than this % over 4 hours
+BTC_DROP_1H = 1.0          # no new entries if BTC is down more than this % over 1 hour
 
 # ---------- position sizing ----------
-PORTFOLIO_USD = 2000
 TRADE_USD = 200
-MAX_OPEN = PORTFOLIO_USD // TRADE_USD   # 10 trades at once
+MAX_OPEN = 10              # open trades at a time
 
 STATE_FILE = "state.json"
+RUN_START = int(time.time() * 1000)     # saved as "last_run" for the dashboard
 
 STABLES = {
     "USDT", "USDC", "DAI", "FDUSD", "TUSD", "USDE", "USDS", "PYUSD",
@@ -94,14 +92,14 @@ except Exception:
 active = state.get("active", {})
 alerted = state.get("alerted", [])
 history = state.get("history", [])      # closed trades, shown in the dashboard
-updated = state.get("updated")
+updated = state.get("updated")          # ms timestamp of the last real change
 
 # migrate trades saved by older versions
 for _t in active.values():
     _t.setdefault("step", 0)
     _t["tp_px"] = _t["entry"] * (1 + TP_PCT)
     if _t["step"] == 0:
-        _t["stop"] = _t["entry"] * (1 - MAX_LOSS_PCT)          # ms timestamp of the last real change
+        _t["stop"] = _t["entry"] * (1 - MAX_LOSS_PCT)
 
 # drop any old-format trades from earlier versions
 active = {k: v for k, v in active.items() if "tp_px" in v and "qty" in v}
@@ -115,7 +113,8 @@ def touch():
 def save():
     with open(STATE_FILE, "w") as f:
         json.dump({"active": active, "alerted": alerted[-500:],
-                   "history": history[-300:], "updated": updated}, f)
+                   "history": history[-300:], "updated": updated,
+                   "last_run": RUN_START}, f)
 
 
 def closed_klines(sym, interval, limit):
@@ -173,47 +172,6 @@ def obv_series(k5):
 # Entry filters
 # =====================================================================
 
-def pivots(k, left=SR_LEFT, right=SR_RIGHT):
-    """For each bar, the last confirmed pivot-high (resistance) and pivot-low (support)."""
-    n = len(k)
-    hi = [float(c[2]) for c in k]
-    lo = [float(c[3]) for c in k]
-    res, sup = [None] * n, [None] * n
-    r = s = None
-    for i in range(n):
-        q = i - right                      # a pivot is confirmed `right` bars later
-        if q >= left:
-            if hi[q] == max(hi[q - left:q + right + 1]):
-                r = hi[q]
-            if lo[q] == min(lo[q - left:q + right + 1]):
-                s = lo[q]
-        res[i], sup[i] = r, s
-    return res, sup
-
-
-def vol_osc(k):
-    """Volume oscillator: 100 * (EMA5 - EMA10) / EMA10 of volume."""
-    v = [float(c[5]) for c in k]
-    e5, e10 = ema(v, 5), ema(v, 10)
-    return [None if a is None or not b else 100 * (a - b) / b
-            for a, b in zip(e5, e10)]
-
-
-def sr_break_up(k15):
-    """S/R with breaks (long): close crossed above the last pivot-high resistance
-    within the last SR_BREAK_BARS candles, on rising volume, and is still above it.
-    Returns (broken_resistance, latest_support) or None."""
-    res, sup = pivots(k15)
-    vo = vol_osc(k15)
-    cl = [float(c[4]) for c in k15]
-    for i in range(max(1, len(k15) - SR_BREAK_BARS), len(k15)):
-        if res[i] is None or vo[i] is None:
-            continue
-        if cl[i - 1] <= res[i] < cl[i] and vo[i] > SR_VOL_OSC and cl[-1] > res[i]:
-            return res[i], sup[-1]
-    return None
-
-
 def entry_signal(k15):
     """15m: latest closed candle closes above the high of the previous 50.
     Returns (candle_time, breakout_level, entry_close, stop)."""
@@ -227,18 +185,15 @@ def entry_signal(k15):
     return None
 
 
-def uptrend_1h(k1h):
-    """1h: the last HH_COUNT swing highs are rising (higher highs)."""
+def last_swing_high_1h(k1h):
+    """Most recent confirmed 1h swing high (higher than SWING_N bars each side)."""
     highs = [float(c[2]) for c in k1h]
-    pivots = []
-    for i in range(2, len(highs) - 2):
-        if (highs[i] > highs[i - 1] and highs[i] > highs[i - 2]
-                and highs[i] > highs[i + 1] and highs[i] > highs[i + 2]):
-            pivots.append(highs[i])
-    if len(pivots) < HH_COUNT:
-        return False
-    last = pivots[-HH_COUNT:]
-    return all(last[j] < last[j + 1] for j in range(len(last) - 1))
+    n, last = SWING_N, None
+    for i in range(n, len(highs) - n):
+        nb = highs[i - n:i] + highs[i + 1:i + n + 1]
+        if all(highs[i] > x for x in nb):
+            last = highs[i]
+    return last
 
 
 def buy_5m(k5):
@@ -258,6 +213,18 @@ def buy_5m(k5):
             and RSI_LO < rs[-1] < RSI_HI and rs[-1] > rs[-4]
             and macd[-1] > sig[-1]
             and obv[-1] > obv_e[-1])
+
+
+def btc_check():
+    """BTC change on CLOSED 1h candles only. Returns (change_4h, change_1h) or None."""
+    try:
+        b = closed_klines("BTCUSDT", "1h", 8)
+        if len(b) < 5:
+            return None
+        c = [float(x[4]) for x in b]
+        return (c[-1] / c[-5] - 1) * 100, (c[-1] / c[-2] - 1) * 100
+    except Exception:
+        return None
 
 
 # =====================================================================
@@ -281,7 +248,6 @@ def finish_real(sym, t, msg):
     if px is None:
         px, pnl = t["stop"], 0.0
     pct = (px / t["entry"] - 1) * 100
-    msg = "" + msg
     telegram(f"{sym} {msg} [{fx.ENV}]\n"
              f"Entry {p(t['entry'])} -> {p(px)} ({pct:+.2f}% | {pnl:+.2f} USD after fees)")
     history.append({"sym": sym, "msg": msg, "entry": t["entry"], "exit": px,
@@ -371,11 +337,7 @@ def scan():
             print(sym, "manage error:", e, flush=True)
     save()
 
-    try:
-        b = closed_klines("BTCUSDT", "1h", 6)
-        btc = (float(b[-1][4]) / float(b[-5][4]) - 1) * 100   # last 4 hours
-    except Exception:
-        btc = 0.0
+    btc = btc_check()
 
     r = requests.get(f"{BASE}/ticker/24hr", timeout=30)
     r.raise_for_status()
@@ -391,12 +353,16 @@ def scan():
         if vol >= MIN_VOLUME and MIN_CHANGE <= chg <= MAX_CHANGE:
             cands.append((s, chg, vol))
     cands.sort(key=lambda x: x[1], reverse=True)
-    print(f"BTC4h {btc:+.1f}% | {len(cands)} gainers:",
+    print(f"BTC closed 4h/1h: {btc} | {len(cands)} gainers:",
           [(s, round(c, 1)) for s, c, v in cands],
           "| open:", list(active), flush=True)
 
-    if btc < -BTC_DROP:
-        print("BTC falling, no new entries", flush=True)
+    if btc is None:
+        print("BTC data unavailable, no new entries", flush=True)
+        return
+    b4, b1 = btc
+    if b4 < -BTC_DROP_4H or b1 < -BTC_DROP_1H:
+        print(f"BTC falling (4h {b4:+.2f}%, 1h {b1:+.2f}%), no new entries", flush=True)
         return
 
     for sym, chg, vol in cands:
@@ -406,33 +372,29 @@ def scan():
         if sym in active:
             continue
         try:
-            # Step 1: 15m breakout of 50-candle high
+            # Step 1: 15m breakout of the 50-candle high
             k15 = closed_klines(sym, "15m", 120)
             sig = entry_signal(k15)
             if not sig:
                 continue
-            srb = sr_break_up(k15)
-            if not srb:
+            bt, lvl, close, stop = sig
+            key = f"{sym}|{bt}"
+            if key in alerted:
                 continue
-            sr_lvl, sr_other = srb
-            # Step 2: 1h higher highs
+            # Step 2: 1h - price is trading above the last swing high
             k1h = closed_klines(sym, "1h", 80)
-            if not uptrend_1h(k1h):
+            swing = last_swing_high_1h(k1h)
+            if swing is None or close <= swing:
                 continue
             # Step 3: 5m indicator confirmation
             k5 = closed_klines(sym, "5m", 150)
             if not buy_5m(k5):
                 continue
 
-            bt, lvl, close, stop = sig
-            key = f"{sym}|{bt}"
-            if key in alerted:
-                continue
             alerted.append(key)
             risk = close - stop
             if risk <= 0:
                 continue
-            rp = risk / close * 100
             qty = TRADE_USD / close
             tp = close * (1 + TP_PCT)
             live, note = None, ""
@@ -455,10 +417,10 @@ def scan():
             save()
             msg = (
                 f"{sym} BREAKOUT\n"
-                f"24h: +{chg:.1f}% | Vol: {vol / 1e3:,.0f}K USDT\n"
-                f"BTC 4h: {btc:+.1f}%\n"
+                f"24h: +{chg:.1f}% | Vol: {vol / 1e6:,.1f}M USDT\n"
+                f"BTC closed 4h: {b4:+.2f}% | 1h: {b1:+.2f}%\n"
                 f"15m 50-candle high: {p(lvl)}\n"
-                f"S/R break: resistance {p(sr_lvl)} broken | support {p(sr_other) if sr_other else 'n/a'}\n"
+                f"1h last swing high: {p(swing)} (price is above it)\n"
                 f"Entry ref (15m close): {p(close)}\n"
                 f"Stop: price -{MAX_LOSS_PCT * 100:.0f}% at {p(stop)}, or a 15m candle "
                 f"CLOSE below {p(lvl)} (-{(close - lvl) / close * 100:.1f}%), whichever first\n"
