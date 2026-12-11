@@ -521,4 +521,35 @@ def scan():
                 try:
                     live = fx.open_trade(sym, "long", TRADE_USD, MAX_LOSS_PCT, TP_PCT)
                     close, stop, tp, qty = live["entry"], live["stop"], live["tp"], live["qty"]
-                    n
+                    note = ('\nORDER PLACED [{}]: qty {} at {} | stop and target orders set on the exchange\nLeverage {}x isolated | size {} USD | margin ~{:.2f} USD | liquidation {}'.format(fx.ENV, live['qty_s'], p(close), live['lev'], TRADE_USD, TRADE_USD / live['lev'], (p(live['liq']) if live['liq'] else 'n/a')))
+                    if live["stop_beyond_liq"]:
+                        note += ('\nWARNING: the stop is beyond the liquidation price at {}x - the position may be liquidated first'.format(live['lev']))
+                except Exception as e:
+                    note = '\nORDER NOT PLACED [{}]: {}'.format(fx.ENV, e)
+            active[sym] = {
+                "entry": close, "stop": stop, "level": lvl, "risk": risk,
+                "tp_px": tp, "qty": qty, "last": k15[-1][0],
+                "opened": int(time.time() * 1000), "step": 0, "live": live,
+            }
+            if LIVE and live is None:          # order failed: do not track a trade
+                active.pop(sym, None)
+                funnel["failed"] += 1
+            else:
+                funnel["entered"] += 1
+            touch()
+            save()
+            msg = (
+                '{} REVERSAL LONG (breakout after a drop)\n24h: {:+.1f}% | Vol: {:,.1f}M USDT\nBTC closed 4h: {:+.2f}% | 1h: {:+.2f}%\n15m 50-candle high: {}\n1h last {} swing highs: {} (price is above both)\nEntry ref (15m close): {}\nStop: price -{:.0f}% at {}, or a 15m candle CLOSE below {} (-{:.1f}%), whichever first\nTP (+{:.0f}%): {}\nTrail: +5% -> stop to entry, +10% -> +5%, +15% -> +10% ... (I will alert each move)\nPosition: {} USD (qty {:.6g})\nMax loss: {:.2f} USD | Profit at TP: {:.2f} USD'.format(sym, chg, vol / 1e6, b4, b1, p(lvl), SWING_COUNT, ' , '.join(p(x) for x in swings), p(close), MAX_LOSS_PCT * 100, p(stop), p(lvl), (close - lvl) / close * 100, TP_PCT * 100, p(tp), TRADE_USD, qty, TRADE_USD * MAX_LOSS_PCT, TRADE_USD * TP_PCT)
+            )
+            telegram(msg + note)
+        except Exception as e:
+            print(sym, "error:", e, flush=True)
+
+
+try:
+    scan()
+except Exception as e:
+    print("scan error:", e, flush=True)
+    telegram('Reversal long scanner error: {}'.format(e))
+save()
+print('done in {:.1f}s'.format(time.time() - RUN_START / 1000), flush=True)
