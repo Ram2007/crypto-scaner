@@ -528,4 +528,4 @@ def scan():
             qty = TRADE_USD / close
             tp = close * (1 + TP_PCT)
             live, note = None, ""
-            if 
+            if LIVE:
