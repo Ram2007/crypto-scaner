@@ -419,7 +419,6 @@ def scan():
     # BTC and the 24h ticker download while the open trades are being managed
     bg = ThreadPoolExecutor(3)
     f_btc = bg.submit(btc_check)
-    f_fund = bg.submit(funding_rates)
     f_tick = bg.submit(lambda: SESSION.get(f"{BASE}/ticker/24hr", timeout=(3, 12)))
 
     if active:                                # manage open trades first, in parallel
@@ -432,7 +431,6 @@ def scan():
     print(f"trades managed at {time.time() - RUN_START / 1000:.1f}s", flush=True)
 
     btc, r = f_btc.result(), f_tick.result()
-    fund = f_fund.result()
     bg.shutdown()
     r.raise_for_status()
     cands, total = [], 0
@@ -449,13 +447,8 @@ def scan():
             cands.append((s, chg, vol))
     cands.sort(key=lambda x: x[1])            # biggest losers first
     n_before = len(cands)
-    if fund is None:
-        cands = []                       # no funding data: no new entries
-    else:
-        cands = [c for c in cands if fund.get(c[0], 0.0) < NO_LONG_FUNDING]
+    # funding-rate filter removed
     n_fund = n_before - len(cands)
-    if n_fund:
-        print(f"funding filter: {n_fund} of {n_before} coins dropped, funding at or above +{NO_LONG_FUNDING}% (no longs)", flush=True)
     print(f"BTC closed 4h/1h: {btc} | {len(cands)} losers:",
           [(s, round(c, 1)) for s, c, v in cands],
           "| open:", list(active), flush=True)
@@ -529,3 +522,8 @@ def scan():
             tp = close * (1 + TP_PCT)
             live, note = None, ""
             if LIVE:
+                try:
+                    live = fx.open_trade(sym, "long", TRADE_USD, MAX_LOSS_PCT, TP_PCT)
+                    close, stop, tp, qty = live["entry"], live["stop"], live["tp"], live["qty"]
+                    note = (f"\nORDER PLACED [{fx.ENV}]: qty {live['qty_s']} at {p(close)}"
+                            f" | stop and target orders set o
