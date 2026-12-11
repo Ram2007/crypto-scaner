@@ -60,6 +60,8 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 </div>
 <div id="mkt">
 <div class="grid" id="maj"></div>
+<h2>FILTERS (coins left after each step, last run)</h2>
+<div class="c" id="fun"></div>
 </div>
 <div class="row" style="margin-top:14px;align-items:center"><span class="s">Show trades</span><span id="flt"></span></div>
 <div id="tabs" style="display:flex;gap:8px;margin:16px 0 10px"></div>
@@ -111,7 +113,7 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const fp=x=>x>=1?x.toFixed(4):String(Number(x.toPrecision(4)));
 const sg=x=>(x>=0?'+':'')+x.toFixed(2);
 const cl=x=>x>=0?'g':'r';
-const tag=s=>`<span class="tag ${s}">${s.toUpperCase()}</span>`;
+const tag=(s,st)=>`<span class="tag ${s}">${s.toUpperCase()}</span>`+(st==='reversal'?'<span class="tag">REVERSAL</span>':'');
 // exact time with seconds (real clock time saved by the bots)
 const ts=ms=>ms?new Date(ms).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'–';
 // stop loss and next stop move, worked out from the strategy rules
@@ -123,26 +125,56 @@ function lv(t){const sh=t.side==='short',n=t.step||0,d=sh?-1:1;
   if(nx>cap)return {stop,n,nx:null};
   return {stop,n,nx,trig:t.entry*(1+d*nx/100),ns:t.entry*(1+d*(nx-LAD)/100)};}
 const pcs=(a,b)=>sg((a/b-1)*100)+'%';
-let S={act:[],his:[],up:0},P={};
+let S={act:[],his:[],up:0,fn:[]},P={};
 async function getJ(u){try{const r=await fetch(u+'?t='+Date.now(),{cache:'no-store'});return r.ok?await r.json():null;}catch(e){return null;}}
+// four scanners: momentum (long after a pump, short after a drop) and reversal (long after a drop, short after a pump)
+const SRC=[['state.json','long','momentum'],['state_short.json','short','momentum'],
+           ['state_rev_long.json','long','reversal'],['state_rev_short.json','short','reversal']];
 async function loadState(){
-  const [L,Sh]=await Promise.all([getJ('state.json'),getJ('state_short.json')]);
+  const D=await Promise.all(SRC.map(x=>getJ(x[0])));
   const act=[],his=[];
-  [[L,'long'],[Sh,'short']].forEach(([d,side])=>{if(!d)return;
-    Object.entries(d.active||{}).forEach(([s,t])=>act.push({...t,sym:s,side}));
-    (d.history||[]).forEach(h=>his.push({...h,side}));});
+  D.forEach((d,i)=>{if(!d)return;const [,side,strat]=SRC[i];
+    Object.entries(d.active||{}).forEach(([s,t])=>act.push({...t,sym:s,side,strat}));
+    (d.history||[]).forEach(h=>his.push({...h,side,strat}));});
   his.sort((a,b)=>(a.closed||0)-(b.closed||0));
-  const up=Math.max((L&&L.updated)||0,(Sh&&Sh.updated)||0);
-  S={act,his,up};
-  $('upd').innerHTML=(!L&&!Sh)?'Cannot load state files':
-    'Last workflow run — Long: '+ts(L&&L.last_run)+' · Short: '+ts(Sh&&Sh.last_run)+'<br>Last trade change: '+(up?ts(up):'none yet');
+  const up=Math.max(0,...D.map(d=>(d&&d.updated)||0)),run=Math.max(0,...D.map(d=>(d&&d.last_run)||0));
+  S={act,his,up,fn:D.map(d=>d&&d.funnel)};
+  $('upd').innerHTML=D.every(d=>!d)?'Cannot load state files':
+    'Last workflow run: '+(run?ts(run):'–')+'<br>Last trade change: '+(up?ts(up):'none yet');
 }
 async function loadPrices(){
   const k=[...new Set(S.act.map(t=>t.sym))];P={};
-  if(k.length){try{const r=await fetch('https://data-api.binance.vision/api/v3/ticker/price?symbols='+encodeURIComponent(JSON.stringify(k)));
-    (await r.json()).forEach(x=>P[x.symbol]=+x.price);}catch(e){}}
+  if(k.length){try{const r=await fetch('https://fapi.binance.com/fapi/v1/ticker/price');   // USDT perpetual prices
+    (await r.json()).forEach(x=>{if(k.includes(x.symbol))P[x.symbol]=+x.price;});}catch(e){}}
+}
+function drawFunnel(){
+  const F=S.fn||[];
+  if(!F.some(Boolean)){$('fun').innerHTML='<div class="s">Waiting for the next scanner run…</div>';return;}
+  const v=(f,k)=>f&&f[k]!=null?f[k]:null,n=x=>x===null?'–':x;
+  const btc=f=>!f?'–':f.btc==='ok'?'<span class="g">ok</span>':f.btc==='blocked'?'<span class="r">blocked</span>':'no data';
+  // bar width = share of the coins that passed the 24h move + volume filter
+  const bar=(f,k)=>{const m=v(f,'movers'),x=v(f,k);return m&&x!==null?`<i style="display:block;height:3px;border-radius:2px;margin-top:3px;background:var(--g);opacity:.7;width:${Math.min(100,x/m*100)}%"></i>`:'';};
+  const td='text-align:right;padding:5px 4px;min-width:46px';
+  const R=(l,k,sub)=>`<tr><td style="padding:5px 0">${l}${sub?`<div class="s" style="margin:0">${sub}</div>`:''}</td>`+
+    F.map(f=>`<td style="${td}"><b>${n(v(f,k))}</b>${bar(f,k)}</td>`).join('')+'</tr>';
+  const t=ms=>ms?ts(ms):'–';
+  const notes=F.map((f,i)=>f&&(f.dup||f.failed||f.late)?['Mom long','Mom short','Rev long','Rev short'][i]+': '+[f.dup?f.dup+' already alerted':'',f.failed?f.failed+' order failed':'',f.late?f.late+' not checked (time limit)':''].filter(Boolean).join(', '):'').filter(Boolean).join(' · ');
+  $('fun').innerHTML=`<table style="width:100%;border-collapse:collapse;font-size:14px">
+    <tr class="s"><td></td><td colspan="2" style="text-align:center;border-bottom:1px solid var(--b)">Momentum</td><td colspan="2" style="text-align:center;border-bottom:1px solid var(--b)">Reversal</td></tr>
+    <tr class="s"><td></td>${['Long','Short','Long','Short'].map(x=>`<td style="text-align:right;padding:2px 4px">${x}</td>`).join('')}</tr>
+    ${R('All USDT coins','total','stable and wrapped coins excluded')}
+    ${R('24h move and volume 1M+','movers','momentum: long up 10%+, short down 10%+<br>reversal: long down 14%+, short up 14%+')}
+    <tr><td style="padding:5px 0">BTC filter</td>${F.map(f=>`<td style="${td}">${btc(f)}</td>`).join('')}</tr>
+    ${R('15m 50-candle break','breakout','long: breakout of the 50-candle high<br>short: breakdown of the 50-candle low')}
+    ${R('1h beyond 2 swings','swing','2 swing highs (long) / lows (short)')}
+    ${R('5m confirmation','m5','EMA 12/26, RSI, MACD, OBV')}
+    ${R('Orders placed','entered')}
+    </table>
+    ${notes?`<div class="s" style="margin-top:8px">${notes}</div>`:''}
+    <div class="s">Latest scanner run: ${t(Math.max(0,...F.map(f=>v(f,'run')||0)))}</div>`;
 }
 function render(){
+  drawFunnel();
   const m=x=>FL==='all'||x.side===FL;
   const A=S.act.filter(m),H=S.his.filter(m).reverse();let un=0;
   $('flt').innerHTML=['all','long','short'].map(x=>`<button style="padding:4px 8px;margin-left:4px;${x===FL?'border-color:var(--tx)':''}" onclick="setFL('${x}')">${x[0].toUpperCase()+x.slice(1)}</button>`).join('');
@@ -153,7 +185,7 @@ function render(){
     if(pnl!==null)un+=pnl;
     const pos=p?(q.nx?Math.max(0,Math.min(100,(p-q.stop)/(q.trig-q.stop)*100)):100):50;
     const stage=q.n===0?'first stop (5% max loss)':q.n===LAD?'breakeven (entry)':'locked at '+(q.n-LAD>0?'+':'')+(q.n-LAD)+'%';
-    return `<div class="c"><div class="row"><span><b>${esc(t.sym)}</b>${tag(t.side)}</span><span class="v ${pnl===null?'':cl(pnl)}">${mk(pnl===null?'…':sg(pc)+'% · '+sg(pnl)+' $')}</span></div>
+    return `<div class="c"><div class="row"><span><b>${esc(t.sym)}</b>${tag(t.side,t.strat)}</span><span class="v ${pnl===null?'':cl(pnl)}">${mk(pnl===null?'…':sg(pc)+'% · '+sg(pnl)+' $')}</span></div>
     <div class="bar"><i style="left:${pos}%"></i></div>
     <div class="row s"><span>Stop loss ${fp(q.stop)} (${pcs(q.stop,t.entry)})</span><span>Now ${p?fp(p):'…'}</span><span>Next SL ${q.nx?fp(q.trig)+' ('+pcs(q.trig,t.entry)+')':'none'}</span></div>
     <div class="row s"><span>Entry ${fp(t.entry)}</span><span>Qty ${+t.qty.toPrecision(5)}</span><span>Stop: ${stage}</span></div>
@@ -164,7 +196,7 @@ function render(){
   const re=H.reduce((a,h)=>a+h.pnl,0),w=H.filter(h=>h.pnl>0).length;
   $('re').textContent=mk(H.length?sg(re)+' $':'–');$('re').className='big '+(H.length?cl(re):'');
   $('wr').textContent=H.length?Math.round(w/H.length*100)+'% ('+H.length+')':'–';
-  $('hist').innerHTML=(H.length?`<div class="row" style="align-items:center;margin-bottom:8px"><span class="s">${H.length} closed trades</span><button onclick="exportHist()">Export history (CSV)</button></div>`:'')+(H.length?H.slice(0,60).map(h=>`<div class="c"><div class="row"><span><b>${esc(h.sym)}</b>${tag(h.side)}</span><span class="v ${cl(h.pnl)}">${mk(sg(h.pct)+'% · '+sg(h.pnl)+' $')}</span></div>
+  $('hist').innerHTML=(H.length?`<div class="row" style="align-items:center;margin-bottom:8px"><span class="s">${H.length} closed trades</span><button onclick="exportHist()">Export history (CSV)</button></div>`:'')+(H.length?H.slice(0,60).map(h=>`<div class="c"><div class="row"><span><b>${esc(h.sym)}</b>${tag(h.side,h.strat)}</span><span class="v ${cl(h.pnl)}">${mk(sg(h.pct)+'% · '+sg(h.pnl)+' $')}</span></div>
     <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)}</div><div class="s">Opened ${ts(h.opened)} · Closed ${ts(h.closed)}</div></div>`).join(''):'<p class="mu">No closed trades yet</p>');
   $('open').style.display=TAB==='open'?'':'none';$('hist').style.display=TAB==='closed'?'':'none';
   $('tabs').innerHTML=[['open','Open ('+A.length+')'],['closed','Closed ('+H.length+')']].map(([k,l])=>`<button style="flex:1;padding:10px;${k===TAB?'border-color:var(--tx);font-weight:600':''}" onclick="setTAB('${k}')">${l}</button>`).join('');
@@ -183,25 +215,16 @@ function exportHist(){
   if(!rows.length){alert('No closed trades to export yet');return;}
   const iso=ms=>ms?new Date(ms).toISOString():'';
   const q=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
-  const head=['symbol','side','opened_utc','closed_utc','entry','exit','pct','pnl_usd','reason'];
-  const lines=[head.join(',')].concat(rows.map(h=>[h.sym,h.side,iso(h.opened),iso(h.closed),h.entry,h.exit,h.pct,h.pnl,h.msg].map(q).join(',')));
+  const head=['symbol','side','strategy','opened_utc','closed_utc','entry','exit','pct','pnl_usd','reason'];
+  const lines=[head.join(',')].concat(rows.map(h=>[h.sym,h.side,h.strat,iso(h.opened),iso(h.closed),h.entry,h.exit,h.pct,h.pnl,h.msg].map(q).join(',')));
   const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a'),d=new Date().toISOString().slice(0,10);
   a.href=URL.createObjectURL(blob);a.download='trade-history-'+(FL==='all'?'all':FL)+'-'+d+'.csv';
   document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
 async function loadMajors(){
-  const q=encodeURIComponent('["BTCUSDT","ETHUSDT"]'),u='https://data-api.binance.vision/api/v3/';
+  const u='https://fapi.binance.com/fapi/v1/';
   try{
-    const [a,b]=await Promise.all([fetch(u+'ticker/24hr?symbols='+q).then(r=>r.json()),
-      fetch(u+'ticker?windowSize=1h&symbols='+q).then(r=>r.json()).catch(()=>[])]);
-    const h1=Array.isArray(b)?b:[];
-    $('maj').innerHTML=a.map(t=>{const h=h1.find(x=>x.symbol===t.symbol),c24=+t.priceChangePercent,c1=h?+h.priceChangePercent:null;
-      return `<div class="c"><div class="row"><b>${esc(t.symbol.slice(0,-4))}</b><span>${(+t.lastPrice).toLocaleString(undefined,{maximumFractionDigits:2})}</span></div>
-      <div class="row s"><span>24h</span><span class="${cl(c24)}">${sg(c24)}%</span></div>
-      <div class="row s"><span>1h</span><span class="${c1===null?'':cl(c1)}">${c1===null?'–':sg(c1)+'%'}</span></div></div>`;}).join('');
-  }catch(e){$('maj').innerHTML='<div class="c s">BTC/ETH data unavailable</div>';}
-}
-async function refresh(){await Promise.all([loadMajors(),loadState()]);await loadPrices();render();}
-refresh();setInterval(async()=>{loadMajors();await loadPrices();render();},30000);setInterval(refresh,120000);
-</script></body></html>
+    const out=await Promise.all(['BTCUSDT','ETHUSDT'].map(async s=>{
+      const [t,k]=await Promise.all([fetch(u+'ticker/24hr?symbol='+s).then(r=>r.json()),
+        fetc
