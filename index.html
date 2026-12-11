@@ -41,6 +41,7 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 </style></head><body>
 <div class="top"><h1>Gainers Monitor</h1><span style="display:inline-flex;gap:8px">
 <button onclick="togSet()" aria-label="Settings" style="padding:8px 10px;display:inline-flex"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+<button onclick="exportHist()" aria-label="Export trade history" title="Export trade history (CSV)" style="padding:8px 10px;display:inline-flex"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
 <button onclick="refresh()" aria-label="Refresh" style="padding:8px 10px;display:inline-flex"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
 </span></div>
 <div class="c" id="set" style="display:none;margin-top:8px">
@@ -59,13 +60,6 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 </div>
 <div id="mkt">
 <div class="grid" id="maj"></div>
-<div class="row" style="margin-top:14px;align-items:center"><span class="s">Move threshold (24h)</span><span id="ths"></span></div>
-<div class="grid">
-<div class="c"><div class="s">Coins up <span class="th">10</span>%+</div><div class="big g" id="up">–</div><div class="s" id="upx"></div></div>
-<div class="c"><div class="s">Coins down <span class="th">10</span>%+</div><div class="big r" id="dn">–</div><div class="s" id="dnx"></div></div>
-</div>
-<h2>TOP MOVERS (24h, volume 1M+)</h2>
-<div class="grid"><div class="c" id="tg"></div><div class="c" id="tl"></div></div>
 </div>
 <div class="row" style="margin-top:14px;align-items:center"><span class="s">Show trades</span><span id="flt"></span></div>
 <div id="tabs" style="display:flex;gap:8px;margin:16px 0 10px"></div>
@@ -120,11 +114,14 @@ const cl=x=>x>=0?'g':'r';
 const tag=s=>`<span class="tag ${s}">${s.toUpperCase()}</span>`;
 // exact time with seconds (real clock time saved by the bots)
 const ts=ms=>ms?new Date(ms).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'–';
-// stop loss and target worked out from the strategy rules (5% hard stop, +5% ladder, +100% long / -95% short target)
+// stop loss and next stop move, worked out from the strategy rules
+// (5% hard stop, +5% ladder: every +5% in profit the stop moves up/down one step)
 const SL=0.05,LAD=5,TPL=1,TPS=0.95;
-function lv(t){const sh=t.side==='short',n=t.step||0;
-  const stop=n?t.entry*(1+(sh?-1:1)*(n-LAD)/100):t.entry*(1+(sh?1:-1)*SL);
-  return {stop,tp:t.entry*(1+(sh?-TPS:TPL)),n};}
+function lv(t){const sh=t.side==='short',n=t.step||0,d=sh?-1:1;
+  const stop=n?t.entry*(1+d*(n-LAD)/100):t.entry*(1-d*SL);
+  const cap=Math.round((sh?TPS:TPL)*100),nx=n+LAD;
+  if(nx>cap)return {stop,n,nx:null};
+  return {stop,n,nx,trig:t.entry*(1+d*nx/100),ns:t.entry*(1+d*(nx-LAD)/100)};}
 const pcs=(a,b)=>sg((a/b-1)*100)+'%';
 let S={act:[],his:[],up:0},P={};
 async function getJ(u){try{const r=await fetch(u+'?t='+Date.now(),{cache:'no-store'});return r.ok?await r.json():null;}catch(e){return null;}}
@@ -154,20 +151,21 @@ function render(){
     const sh=t.side==='short',p=P[t.sym],q=lv(t);
     const pnl=p?(sh?t.entry-p:p-t.entry)*t.qty:null,pc=p?(sh?(t.entry-p)/t.entry:(p/t.entry-1))*100:null;
     if(pnl!==null)un+=pnl;
-    const pos=p?Math.max(0,Math.min(100,(p-q.stop)/(q.tp-q.stop)*100)):50;
+    const pos=p?(q.nx?Math.max(0,Math.min(100,(p-q.stop)/(q.trig-q.stop)*100)):100):50;
     const stage=q.n===0?'first stop (5% max loss)':q.n===LAD?'breakeven (entry)':'locked at '+(q.n-LAD>0?'+':'')+(q.n-LAD)+'%';
     return `<div class="c"><div class="row"><span><b>${esc(t.sym)}</b>${tag(t.side)}</span><span class="v ${pnl===null?'':cl(pnl)}">${mk(pnl===null?'…':sg(pc)+'% · '+sg(pnl)+' $')}</span></div>
     <div class="bar"><i style="left:${pos}%"></i></div>
-    <div class="row s"><span>Stop loss ${fp(q.stop)} (${pcs(q.stop,t.entry)})</span><span>Now ${p?fp(p):'…'}</span><span>Target ${fp(q.tp)} (${pcs(q.tp,t.entry)})</span></div>
+    <div class="row s"><span>Stop loss ${fp(q.stop)} (${pcs(q.stop,t.entry)})</span><span>Now ${p?fp(p):'…'}</span><span>Next SL ${q.nx?fp(q.trig)+' ('+pcs(q.trig,t.entry)+')':'none'}</span></div>
     <div class="row s"><span>Entry ${fp(t.entry)}</span><span>Qty ${+t.qty.toPrecision(5)}</span><span>Stop: ${stage}</span></div>
+    ${q.nx?`<div class="s">At ${fp(q.trig)} the stop moves to ${fp(q.ns)} (${q.nx===LAD?'breakeven':pcs(q.ns,t.entry)})</div>`:''}
     ${q.n===0?`<div class="s">Also exit if a 15m candle closes ${sh?'above':'below'} ${fp(t.level)}</div>`:''}
     <div class="s">Opened ${ts(t.opened)}</div></div>`;}).join(''):'<p class="mu">No open trades</p>';
   $('un').textContent=mk(A.length?sg(un)+' $':'–');$('un').className='big '+(A.length?cl(un):'');
   const re=H.reduce((a,h)=>a+h.pnl,0),w=H.filter(h=>h.pnl>0).length;
   $('re').textContent=mk(H.length?sg(re)+' $':'–');$('re').className='big '+(H.length?cl(re):'');
   $('wr').textContent=H.length?Math.round(w/H.length*100)+'% ('+H.length+')':'–';
-  $('hist').innerHTML=H.length?H.slice(0,60).map(h=>`<div class="c"><div class="row"><span><b>${esc(h.sym)}</b>${tag(h.side)}</span><span class="v ${cl(h.pnl)}">${mk(sg(h.pct)+'% · '+sg(h.pnl)+' $')}</span></div>
-    <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)}</div><div class="s">Opened ${ts(h.opened)} · Closed ${ts(h.closed)}</div></div>`).join(''):'<p class="mu">No closed trades yet</p>';
+  $('hist').innerHTML=(H.length?`<div class="row" style="align-items:center;margin-bottom:8px"><span class="s">${H.length} closed trades</span><button onclick="exportHist()">Export history (CSV)</button></div>`:'')+(H.length?H.slice(0,60).map(h=>`<div class="c"><div class="row"><span><b>${esc(h.sym)}</b>${tag(h.side)}</span><span class="v ${cl(h.pnl)}">${mk(sg(h.pct)+'% · '+sg(h.pnl)+' $')}</span></div>
+    <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)}</div><div class="s">Opened ${ts(h.opened)} · Closed ${ts(h.closed)}</div></div>`).join(''):'<p class="mu">No closed trades yet</p>');
   $('open').style.display=TAB==='open'?'':'none';$('hist').style.display=TAB==='closed'?'':'none';
   $('tabs').innerHTML=[['open','Open ('+A.length+')'],['closed','Closed ('+H.length+')']].map(([k,l])=>`<button style="flex:1;padding:10px;${k===TAB?'border-color:var(--tx);font-weight:600':''}" onclick="setTAB('${k}')">${l}</button>`).join('');
   let u2=0,inv=0;
@@ -177,31 +175,20 @@ function render(){
   $('pv').className='big '+cl(eq-START);
   $('pvx').textContent=mk(sg((eq/START-1)*100)+'% · Invested $'+inv.toFixed(0)+' · Cash $'+(START+rl-inv).toFixed(0));
 }
-const SKIP=new Set("USDT USDC DAI FDUSD TUSD USDE USDS PYUSD USDD BUSD USDP GUSD FRAX LUSD USD1 RLUSD USDG BFUSD USDF USDY EURC EURT AEUR EUR USDC.E XUSD AUSD UST USTC WBTC WETH WBNB WEETH WSTETH STETH CBBTC CBETH RETH BTCB TBTC WTRX WAVAX WBETH WEOS WSOL".split(" "));
 const START=2000;let FL='all',TAB='open';function setFL(x){FL=x;render();}
 function setTAB(x){TAB=x;render();}
-let TH=10,D=null;
-try{TH=+localStorage.getItem('th')||10;}catch(e){}
-function setTH(x){TH=x;try{localStorage.setItem('th',x);}catch(e){}calcMarket();}
-function calcMarket(){
-  document.querySelectorAll('.th').forEach(e=>e.textContent=TH);
-  $('ths').innerHTML=[5,10,15,20,30].map(x=>`<button style="padding:4px 8px;margin-left:4px;${x===TH?'border-color:var(--tx)':''}" onclick="setTH(${x})">${x}%</button>`).join('');
-  if(!D){$('upx').textContent=$('dnx').textContent='Binance data unavailable';return;}
-  const up=D.filter(t=>+t.priceChangePercent>=TH),dn=D.filter(t=>+t.priceChangePercent<=-TH);
-  const f=a=>a.filter(t=>+t.quoteVolume>=1e6).length;
-  $('up').textContent=f(up);$('upx').textContent='of '+up.length+' total (volume 1M+ USDT)';
-  $('dn').textContent=f(dn);$('dnx').textContent='of '+dn.length+' total (volume 1M+ USDT)';
-  const liq=D.filter(t=>+t.quoteVolume>=1e6).sort((a,b)=>b.priceChangePercent-a.priceChangePercent);
-  const li=(a,c)=>a.map(t=>`<div class="row s"><span>${esc(t.symbol.slice(0,-4))}</span><span class="${c}">${sg(+t.priceChangePercent)}%</span></div>`).join('');
-  $('tg').innerHTML='<div class="s">Top gainers</div>'+li(liq.slice(0,5),'g');
-  $('tl').innerHTML='<div class="s">Top losers</div>'+li(liq.slice(-5).reverse(),'r');
-}
-async function loadMarket(){
-  try{
-    const r=await fetch('https://data-api.binance.vision/api/v3/ticker/24hr');
-    D=(await r.json()).filter(t=>t.symbol.endsWith('USDT')&&!SKIP.has(t.symbol.slice(0,-4).toUpperCase()));
-  }catch(e){D=null;}
-  calcMarket();
+// ---- export closed-trade history as CSV (respects the All / Long / Short filter)
+function exportHist(){
+  const rows=S.his.filter(x=>FL==='all'||x.side===FL).slice().reverse();
+  if(!rows.length){alert('No closed trades to export yet');return;}
+  const iso=ms=>ms?new Date(ms).toISOString():'';
+  const q=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+  const head=['symbol','side','opened_utc','closed_utc','entry','exit','pct','pnl_usd','reason'];
+  const lines=[head.join(',')].concat(rows.map(h=>[h.sym,h.side,iso(h.opened),iso(h.closed),h.entry,h.exit,h.pct,h.pnl,h.msg].map(q).join(',')));
+  const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a'),d=new Date().toISOString().slice(0,10);
+  a.href=URL.createObjectURL(blob);a.download='trade-history-'+(FL==='all'?'all':FL)+'-'+d+'.csv';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
 async function loadMajors(){
   const q=encodeURIComponent('["BTCUSDT","ETHUSDT"]'),u='https://data-api.binance.vision/api/v3/';
@@ -215,6 +202,6 @@ async function loadMajors(){
       <div class="row s"><span>1h</span><span class="${c1===null?'':cl(c1)}">${c1===null?'–':sg(c1)+'%'}</span></div></div>`;}).join('');
   }catch(e){$('maj').innerHTML='<div class="c s">BTC/ETH data unavailable</div>';}
 }
-async function refresh(){await Promise.all([loadMajors(),loadMarket(),loadState()]);await loadPrices();render();}
+async function refresh(){await Promise.all([loadMajors(),loadState()]);await loadPrices();render();}
 refresh();setInterval(async()=>{loadMajors();await loadPrices();render();},30000);setInterval(refresh,120000);
 </script></body></html>
