@@ -20,9 +20,9 @@ def _pick_base():
         r = requests.get(FUT_BASE + "/ping", timeout=4)
         if r.status_code == 200:
             return FUT_BASE
-        print(f"WARNING: futures price API returned {r.status_code}; using SPOT prices", flush=True)
+        print('WARNING: futures price API returned {}; using SPOT prices'.format(r.status_code), flush=True)
     except Exception as e:
-        print(f"WARNING: futures price API unreachable ({e}); using SPOT prices", flush=True)
+        print('WARNING: futures price API unreachable ({}); using SPOT prices'.format(e), flush=True)
     return SPOT_BASE
 
 
@@ -106,7 +106,7 @@ CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 def telegram(text):
     try:
         r = requests.post(
-            f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+            'https://api.telegram.org/bot{}/sendMessage'.format(TOKEN),
             data={"chat_id": CHAT_ID, "text": (TAG + text)[:4000]}, timeout=10)
         print("Telegram:", r.status_code, r.text[:120], flush=True)
     except Exception as e:
@@ -119,7 +119,7 @@ if os.environ.get("TEST") == "1":
         try:
             msg += "\nBinance Futures " + fx.account_summary()
         except Exception as e:
-            msg += f"\nBinance Futures check FAILED: {e}"
+            msg += '\nBinance Futures check FAILED: {}'.format(e)
     telegram(msg)
     raise SystemExit(0)
 
@@ -180,7 +180,7 @@ def bump(key):
 
 
 def closed_klines(sym, interval, limit):
-    r = SESSION.get(f"{BASE}/klines", params={
+    r = SESSION.get('{}/klines'.format(BASE), params={
         "symbol": sym, "interval": interval, "limit": limit}, timeout=(3, 7))
     r.raise_for_status()
     now_ms = int(time.time() * 1000)
@@ -280,7 +280,7 @@ def sell_5m(k5):
 def funding_rates():
     """Latest funding rate in % for every USDT perpetual, or None if unavailable."""
     try:
-        r = SESSION.get(f"{FUT_BASE}/premiumIndex", timeout=(3, 10))
+        r = SESSION.get('{}/premiumIndex'.format(FUT_BASE), timeout=(3, 10))
         r.raise_for_status()
         out = {}
         for x in r.json():
@@ -312,8 +312,7 @@ def btc_check():
 def finish(sym, t, msg, px):
     pct = (t["entry"] - px) / t["entry"] * 100      # short: profit when price falls
     pnl = (t["entry"] - px) * t["qty"]
-    telegram(f"{sym} SHORT {msg}\nEntry {p(t['entry'])} -> {p(px)} "
-             f"({pct:+.2f}% | {pnl:+.2f} USD)")
+    telegram('{} SHORT {}\nEntry {} -> {} ({:+.2f}% | {:+.2f} USD)'.format(sym, msg, p(t['entry']), p(px), pct, pnl))
     history.append({"sym": sym, "msg": "SHORT " + msg, "entry": t["entry"],
                     "exit": px, "pct": round(pct, 3), "pnl": round(pnl, 3),
                     "opened": t.get("opened"), "closed": int(time.time() * 1000)})
@@ -327,8 +326,7 @@ def finish_real(sym, t, msg):
         px, pnl = t["stop"], 0.0
     pct = (t["entry"] - px) / t["entry"] * 100
     msg = "SHORT " + msg
-    telegram(f"{sym} {msg} [{fx.ENV}]\n"
-             f"Entry {p(t['entry'])} -> {p(px)} ({pct:+.2f}% | {pnl:+.2f} USD after fees)")
+    telegram('{} {} [{}]\nEntry {} -> {} ({:+.2f}% | {:+.2f} USD after fees)'.format(sym, msg, fx.ENV, p(t['entry']), p(px), pct, pnl))
     history.append({"sym": sym, "msg": msg, "entry": t["entry"], "exit": px,
                     "pct": round(pct, 3), "pnl": round(pnl, 3),
                     "opened": t.get("opened"), "closed": int(time.time() * 1000)})
@@ -352,7 +350,7 @@ def manage_live(sym, t):
             return False
         if l <= t["tp_px"]:                                # backup if the target order is missing
             fx.close_position(sym, "short")
-            finish_real(sym, t, f"TARGET HIT (+{TP_PCT * 100:.0f}%)")
+            finish_real(sym, t, 'TARGET HIT (+{:.0f}%)'.format(TP_PCT * 100))
             return False
         gain = (t["entry"] - l) / t["entry"] * 100
         step = min(int(gain // LADDER_STEP) * LADDER_STEP, int(TP_PCT * 100))
@@ -365,9 +363,8 @@ def manage_live(sym, t):
             lv["sl_id"], t["stop"], t["step"] = new_id, new_stop, step
             touch()
             where = ("breakeven (entry)" if step == LADDER_STEP
-                     else f"+{step - LADDER_STEP}%")
-            telegram(f"SHORT {sym} reached +{step}%\n"
-                     f"STOP MOVED on exchange to {p(new_stop)} ({where})")
+                     else '+{}%'.format(step - LADDER_STEP))
+            telegram('SHORT {} reached +{}%\nSTOP MOVED on exchange to {} ({})'.format(sym, step, p(new_stop), where))
         t["last"] = c[0]          # candle fully handled (a failed order is retried next run)
     return True
 
@@ -388,7 +385,7 @@ def manage(sym, t):
             finish(sym, t, "STOP: closed back above breakdown level", cl)
             return False
         if l <= t["tp_px"]:
-            finish(sym, t, f"TARGET HIT (+{TP_PCT * 100:.0f}%)", t["tp_px"])
+            finish(sym, t, 'TARGET HIT (+{:.0f}%)'.format(TP_PCT * 100), t["tp_px"])
             return False
         # ladder: at +5% stop -> entry, at +10% stop -> +5%, ... up to the target
         gain = (t["entry"] - l) / t["entry"] * 100
@@ -400,9 +397,8 @@ def manage(sym, t):
                 t["stop"] = new_stop
                 touch()
                 where = ("breakeven (entry)" if step == LADDER_STEP
-                         else f"+{step - LADDER_STEP}%")
-                telegram(f"{sym} SHORT reached +{step}%\n"
-                         f"MOVE STOP to {p(new_stop)} ({where})")
+                         else '+{}%'.format(step - LADDER_STEP))
+                telegram('{} SHORT reached +{}%\nMOVE STOP to {} ({})'.format(sym, step, p(new_stop), where))
     return True
 
 
@@ -417,7 +413,7 @@ def scan():
     # BTC and the 24h ticker download while the open trades are being managed
     bg = ThreadPoolExecutor(3)
     f_btc = bg.submit(btc_check)
-    f_tick = bg.submit(lambda: SESSION.get(f"{BASE}/ticker/24hr", timeout=(3, 12)))
+    f_tick = bg.submit(lambda: SESSION.get('{}/ticker/24hr'.format(BASE), timeout=(3, 12)))
 
     if active:                                # manage open trades first, in parallel
         with ThreadPoolExecutor(min(WORKERS, len(active))) as ex:
@@ -426,7 +422,7 @@ def scan():
             if not keep:
                 del active[sym]
     save()
-    print(f"trades managed at {time.time() - RUN_START / 1000:.1f}s", flush=True)
+    print('trades managed at {:.1f}s'.format(time.time() - RUN_START / 1000), flush=True)
 
     btc, r = f_btc.result(), f_tick.result()
     bg.shutdown()
@@ -447,7 +443,7 @@ def scan():
     n_before = len(cands)
     # funding-rate filter removed
     n_fund = n_before - len(cands)
-    print(f"BTC closed 4h/1h: {btc} | {len(cands)} gainers:",
+    print('BTC closed 4h/1h: {} | {} gainers:'.format(btc, len(cands)),
           [(s, round(c, 1)) for s, c, v in cands],
           "| open:", list(active), flush=True)
 
@@ -461,7 +457,7 @@ def scan():
     b4, b1 = btc
     if b4 > BTC_RISE_4H or b1 > BTC_RISE_1H:
         funnel["btc"] = "blocked"
-        print(f"BTC rising (4h {b4:+.2f}%, 1h {b1:+.2f}%), no new shorts", flush=True)
+        print('BTC rising (4h {:+.2f}%, 1h {:+.2f}%), no new shorts'.format(b4, b1), flush=True)
         return
 
     def screen(item):
@@ -475,7 +471,7 @@ def scan():
             if not sig:
                 return None
             bump("breakout")
-            if f"{sym}|{sig[0]}" in alerted:
+            if '{}|{}'.format(sym, sig[0]) in alerted:
                 bump("dup")
                 return None
             swings = last_swings_low_1h(closed_klines(sym, "1h", 100))   # Step 2: 1h, 2 swing lows
@@ -493,11 +489,11 @@ def scan():
     todo = [c for c in cands if c[0] not in active]
     with ThreadPoolExecutor(WORKERS) as ex:
         screened = list(ex.map(screen, todo))
-    print(f"screened {len(todo)} coins at {time.time() - RUN_START / 1000:.1f}s", flush=True)
+    print('screened {} coins at {:.1f}s'.format(len(todo), time.time() - RUN_START / 1000), flush=True)
     late = sum(1 for r in screened if r == "late")
     funnel["late"] = late
     if late:
-        print(f"time budget reached: {late} coins left for the next run", flush=True)
+        print('time budget reached: {} coins left for the next run'.format(late), flush=True)
 
     for (sym, chg, vol), res in zip(todo, screened):
         if not res or res == "late":
@@ -511,7 +507,7 @@ def scan():
         try:
             k15, sig, swings = res
             bt, lvl, close, stop = sig
-            key = f"{sym}|{bt}"
+            key = '{}|{}'.format(sym, bt)
             alerted.append(key)
             risk = stop - close
             if risk <= 0:
@@ -523,5 +519,35 @@ def scan():
                 try:
                     live = fx.open_trade(sym, "short", TRADE_USD, MAX_LOSS_PCT, TP_PCT)
                     close, stop, tp, qty = live["entry"], live["stop"], live["tp"], live["qty"]
-                    note = (f"\nORDER PLACED [{fx.ENV}]: qty {live['qty_s']} at {p(close)}"
-                            f" | stop and ta
+                    note = ('\nORDER PLACED [{}]: qty {} at {} | stop and target orders set on the exchange\nLeverage {}x isolated | size {} USD | margin ~{:.2f} USD | liquidation {}'.format(fx.ENV, live['qty_s'], p(close), live['lev'], TRADE_USD, TRADE_USD / live['lev'], (p(live['liq']) if live['liq'] else 'n/a')))
+                    if live["stop_beyond_liq"]:
+                        note += ('\nWARNING: the stop is beyond the liquidation price at {}x - the position may be liquidated first'.format(live['lev']))
+                except Exception as e:
+                    note = '\nORDER NOT PLACED [{}]: {}'.format(fx.ENV, e)
+            active[sym] = {
+                "entry": close, "stop": stop, "level": lvl,
+                "tp_px": tp, "qty": qty, "last": k15[-1][0],
+                "opened": int(time.time() * 1000), "side": "short", "step": 0, "live": live,
+            }
+            if LIVE and live is None:          # order failed: do not track a trade
+                active.pop(sym, None)
+                funnel["failed"] += 1
+            else:
+                funnel["entered"] += 1
+            touch()
+            save()
+            msg = (
+                '{} REVERSAL SHORT (breakdown after a pump)\n24h: {:+.1f}% | Vol: {:,.1f}M USDT\nBTC closed 4h: {:+.2f}% | 1h: {:+.2f}%\n15m 50-candle low: {}\n1h last {} swing lows: {} (price is below both)\nEntry ref (15m close): {}\nStop: price +{:.0f}% at {}, or a 15m candle CLOSE above {} (+{:.1f}%), whichever first\nTP (-{:.0f}%): {}\nTrail: +5% -> stop to entry, +10% -> +5%, +15% -> +10% ... (I will alert each move)\nPosition: {} USD short (qty {:.6g})\nMax loss: {:.2f} USD | Profit at TP: {:.2f} USD'.format(sym, chg, vol / 1e6, b4, b1, p(lvl), SWING_COUNT, ' , '.join(p(x) for x in swings), p(close), MAX_LOSS_PCT * 100, p(stop), p(lvl), (lvl - close) / close * 100, TP_PCT * 100, p(tp), TRADE_USD, qty, TRADE_USD * MAX_LOSS_PCT, TRADE_USD * TP_PCT)
+            )
+            telegram(msg + note)
+        except Exception as e:
+            print(sym, "error:", e, flush=True)
+
+
+try:
+    scan()
+except Exception as e:
+    print("scan error:", e, flush=True)
+    telegram('Reversal short scanner error: {}'.format(e))
+save()
+print('done in {:.1f}s'.format(time.time() - RUN_START / 1000), flush=True)
