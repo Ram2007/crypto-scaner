@@ -12,6 +12,17 @@ concurrency:
   group: scanner
   cancel-in-progress: false
 
+env:
+  TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  TEST: "0"                       # set "1" to only send a connection + balance check
+  TRADING: "1"                    # "1" = place real orders on Binance Futures
+  BINANCE_ENV: testnet            # testnet or live
+  BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
+  BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
+  # For real money use BOTH: BINANCE_ENV: live  and  CONFIRM_LIVE: "YES"
+  # CONFIRM_LIVE: "YES"
+
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -26,17 +37,9 @@ jobs:
 
       - name: Run long scanner
         run: python gainers_gh.py
-        env:
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TEST: "0"
 
       - name: Run short scanner
         run: python gainers_short.py
-        env:
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TEST: "0"
 
       - name: Save state
         if: always()
