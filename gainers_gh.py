@@ -418,7 +418,6 @@ def scan():
     # BTC and the 24h ticker download while the open trades are being managed
     bg = ThreadPoolExecutor(3)
     f_btc = bg.submit(btc_check)
-    f_fund = bg.submit(funding_rates)
     f_tick = bg.submit(lambda: SESSION.get(f"{BASE}/ticker/24hr", timeout=(3, 12)))
 
     if active:                                # manage open trades first, in parallel
@@ -431,7 +430,6 @@ def scan():
     print(f"trades managed at {time.time() - RUN_START / 1000:.1f}s", flush=True)
 
     btc, r = f_btc.result(), f_tick.result()
-    fund = f_fund.result()
     bg.shutdown()
     r.raise_for_status()
     cands, total = [], 0
@@ -448,13 +446,8 @@ def scan():
             cands.append((s, chg, vol))
     cands.sort(key=lambda x: x[1], reverse=True)   # biggest gainers first
     n_before = len(cands)
-    if fund is None:
-        cands = []                       # no funding data: no new entries
-    else:
-        cands = [c for c in cands if fund.get(c[0], 0.0) < NO_LONG_FUNDING]
+    # funding-rate filter removed
     n_fund = n_before - len(cands)
-    if n_fund:
-        print(f"funding filter: {n_fund} of {n_before} coins dropped, funding at or above +{NO_LONG_FUNDING}% (no longs)", flush=True)
     print(f"BTC closed 4h/1h: {btc} | {len(cands)} gainers:",
           [(s, round(c, 1)) for s, c, v in cands],
           "| open:", list(active), flush=True)
@@ -533,51 +526,4 @@ def scan():
                     close, stop, tp, qty = live["entry"], live["stop"], live["tp"], live["qty"]
                     note = (f"\nORDER PLACED [{fx.ENV}]: qty {live['qty_s']} at {p(close)}"
                             f" | stop and target orders set on the exchange"
-                            f"\nLeverage {live['lev']}x isolated | size {TRADE_USD} USD"
-                            f" | margin ~{TRADE_USD / live['lev']:.2f} USD"
-                            f" | liquidation {p(live['liq']) if live['liq'] else 'n/a'}")
-                    if live["stop_beyond_liq"]:
-                        note += ("\nWARNING: the stop is beyond the liquidation price at "
-                                 f"{live['lev']}x - the position may be liquidated first")
-                except Exception as e:
-                    note = f"\nORDER NOT PLACED [{fx.ENV}]: {e}"
-            active[sym] = {
-                "entry": close, "stop": stop, "level": lvl, "risk": risk,
-                "tp_px": tp, "qty": qty, "last": k15[-1][0],
-                "opened": int(time.time() * 1000), "step": 0, "live": live,
-            }
-            if LIVE and live is None:          # order failed: do not track a trade
-                active.pop(sym, None)
-                funnel["failed"] += 1
-            else:
-                funnel["entered"] += 1
-            touch()
-            save()
-            msg = (
-                f"{sym} BREAKOUT\n"
-                f"24h: {chg:+.1f}% | Vol: {vol / 1e6:,.1f}M USDT\n"
-                f"BTC closed 4h: {b4:+.2f}% | 1h: {b1:+.2f}%\n"
-                f"15m 50-candle high: {p(lvl)}\n"
-                f"1h last {SWING_COUNT} swing highs: {' , '.join(p(x) for x in swings)} (price is above both)\n"
-                f"Entry ref (15m close): {p(close)}\n"
-                f"Stop: price -{MAX_LOSS_PCT * 100:.0f}% at {p(stop)}, or a 15m candle "
-                f"CLOSE below {p(lvl)} (-{(close - lvl) / close * 100:.1f}%), whichever first\n"
-                f"TP (+{TP_PCT * 100:.0f}%): {p(tp)}\n"
-                f"Trail: +5% -> stop to entry, +10% -> +5%, +15% -> +10% ... "
-                f"(I will alert each move)\n"
-                f"Position: {TRADE_USD} USD (qty {qty:.6g})\n"
-                f"Max loss: {TRADE_USD * MAX_LOSS_PCT:.2f} USD | "
-                f"Profit at TP: {TRADE_USD * TP_PCT:.2f} USD"
-            )
-            telegram(msg + note)
-        except Exception as e:
-            print(sym, "error:", e, flush=True)
-
-
-try:
-    scan()
-except Exception as e:
-    print("scan error:", e, flush=True)
-    telegram(f"Gainers scanner error: {e}")
-save()
-print(f"done in {time.time() - RUN_START / 1000:.1f}s", flush=True)
+                            f"\nLeverage {live['lev']}x isolated | size
