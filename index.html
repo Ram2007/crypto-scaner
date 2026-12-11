@@ -227,4 +227,22 @@ async function loadMajors(){
   try{
     const out=await Promise.all(['BTCUSDT','ETHUSDT'].map(async s=>{
       const [t,k]=await Promise.all([fetch(u+'ticker/24hr?symbol='+s).then(r=>r.json()),
-        fetc
+        fetch(u+'klines?symbol='+s+'&interval=1h&limit=3').then(r=>r.json())]);
+      const c=k.map(x=>+x[4]);                       // last closed 1h candles + the running one
+      const h1=c.length>1?(c[c.length-1]/c[c.length-2]-1)*100:0;
+      return {n:s.replace('USDT',''),p:+t.lastPrice,d:+t.priceChangePercent,h:h1};
+    }));
+    $('maj').innerHTML=out.map(o=>`<div class="c"><div class="s">${o.n}</div><div class="big">${fp(o.p)}</div>
+      <div class="s"><span class="${cl(o.d)}">${sg(o.d)}% 24h</span> · <span class="${cl(o.h)}">${sg(o.h)}% 1h</span></div></div>`).join('');
+  }catch(e){$('maj').innerHTML='<div class="c"><div class="s">Market data unavailable</div></div>';}
+}
+async function refresh(){
+  $('upd').textContent='Loading…';
+  try{await loadState();await loadPrices();}catch(e){$('upd').textContent='Cannot load state files';}
+  render();
+  loadMajors();
+}
+refresh();
+setInterval(refresh,60000);
+</script>
+</body></html>
