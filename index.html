@@ -64,7 +64,7 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <div class="c"><div class="s">Coins up <span class="th">10</span>%+</div><div class="big g" id="up">–</div><div class="s" id="upx"></div></div>
 <div class="c"><div class="s">Coins down <span class="th">10</span>%+</div><div class="big r" id="dn">–</div><div class="s" id="dnx"></div></div>
 </div>
-<h2>TOP MOVERS (24h, volume 100K+)</h2>
+<h2>TOP MOVERS (24h, volume 1M+)</h2>
 <div class="grid"><div class="c" id="tg"></div><div class="c" id="tl"></div></div>
 </div>
 <div class="row" style="margin-top:14px;align-items:center"><span class="s">Show trades</span><span id="flt"></span></div>
@@ -118,7 +118,14 @@ const fp=x=>x>=1?x.toFixed(4):String(Number(x.toPrecision(4)));
 const sg=x=>(x>=0?'+':'')+x.toFixed(2);
 const cl=x=>x>=0?'g':'r';
 const tag=s=>`<span class="tag ${s}">${s.toUpperCase()}</span>`;
-const dt=ms=>ms?new Date(ms).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+// exact time with seconds (real clock time saved by the bots)
+const ts=ms=>ms?new Date(ms).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'–';
+// stop loss and target worked out from the strategy rules (5% hard stop, +5% ladder, +100% long / -95% short target)
+const SL=0.05,LAD=5,TPL=1,TPS=0.95;
+function lv(t){const sh=t.side==='short',n=t.step||0;
+  const stop=n?t.entry*(1+(sh?-1:1)*(n-LAD)/100):t.entry*(1+(sh?1:-1)*SL);
+  return {stop,tp:t.entry*(1+(sh?-TPS:TPL)),n};}
+const pcs=(a,b)=>sg((a/b-1)*100)+'%';
 let S={act:[],his:[],up:0},P={};
 async function getJ(u){try{const r=await fetch(u+'?t='+Date.now(),{cache:'no-store'});return r.ok?await r.json():null;}catch(e){return null;}}
 async function loadState(){
@@ -130,7 +137,8 @@ async function loadState(){
   his.sort((a,b)=>(a.closed||0)-(b.closed||0));
   const up=Math.max((L&&L.updated)||0,(Sh&&Sh.updated)||0);
   S={act,his,up};
-  $('upd').textContent=(!L&&!Sh)?'Cannot load state files':up?'Last change: '+dt(up):'No trades yet';
+  $('upd').innerHTML=(!L&&!Sh)?'Cannot load state files':
+    'Last workflow run — Long: '+ts(L&&L.last_run)+' · Short: '+ts(Sh&&Sh.last_run)+'<br>Last trade change: '+(up?ts(up):'none yet');
 }
 async function loadPrices(){
   const k=[...new Set(S.act.map(t=>t.sym))];P={};
@@ -143,21 +151,23 @@ function render(){
   $('flt').innerHTML=['all','long','short'].map(x=>`<button style="padding:4px 8px;margin-left:4px;${x===FL?'border-color:var(--tx)':''}" onclick="setFL('${x}')">${x[0].toUpperCase()+x.slice(1)}</button>`).join('');
   $('n').textContent=A.length;
   $('open').innerHTML=A.length?A.map(t=>{
-    const sh=t.side==='short',p=P[t.sym];
+    const sh=t.side==='short',p=P[t.sym],q=lv(t);
     const pnl=p?(sh?t.entry-p:p-t.entry)*t.qty:null,pc=p?(sh?(t.entry-p)/t.entry:(p/t.entry-1))*100:null;
     if(pnl!==null)un+=pnl;
-    const pos=p?Math.max(0,Math.min(100,(p-t.stop)/(t.tp_px-t.stop)*100)):50;
+    const pos=p?Math.max(0,Math.min(100,(p-q.stop)/(q.tp-q.stop)*100)):50;
+    const stage=q.n===0?'first stop (5% max loss)':q.n===LAD?'breakeven (entry)':'locked at '+(q.n-LAD>0?'+':'')+(q.n-LAD)+'%';
     return `<div class="c"><div class="row"><span><b>${esc(t.sym)}</b>${tag(t.side)}</span><span class="v ${pnl===null?'':cl(pnl)}">${mk(pnl===null?'…':sg(pc)+'% · '+sg(pnl)+' $')}</span></div>
     <div class="bar"><i style="left:${pos}%"></i></div>
-    <div class="row s"><span>Stop ${fp(t.stop)}</span><span>Now ${p?fp(p):'…'}</span><span>TP ${fp(t.tp_px)}</span></div>
-    <div class="row s"><span>Entry ${fp(t.entry)}</span><span>Qty ${+t.qty.toPrecision(5)}</span><span>Exit ${sh?'above':'below'} ${fp(t.level)}</span></div>
-    <div class="s">Opened ${dt(t.opened)}</div></div>`;}).join(''):'<p class="mu">No open trades</p>';
+    <div class="row s"><span>Stop loss ${fp(q.stop)} (${pcs(q.stop,t.entry)})</span><span>Now ${p?fp(p):'…'}</span><span>Target ${fp(q.tp)} (${pcs(q.tp,t.entry)})</span></div>
+    <div class="row s"><span>Entry ${fp(t.entry)}</span><span>Qty ${+t.qty.toPrecision(5)}</span><span>Stop: ${stage}</span></div>
+    ${q.n===0?`<div class="s">Also exit if a 15m candle closes ${sh?'above':'below'} ${fp(t.level)}</div>`:''}
+    <div class="s">Opened ${ts(t.opened)}</div></div>`;}).join(''):'<p class="mu">No open trades</p>';
   $('un').textContent=mk(A.length?sg(un)+' $':'–');$('un').className='big '+(A.length?cl(un):'');
   const re=H.reduce((a,h)=>a+h.pnl,0),w=H.filter(h=>h.pnl>0).length;
   $('re').textContent=mk(H.length?sg(re)+' $':'–');$('re').className='big '+(H.length?cl(re):'');
   $('wr').textContent=H.length?Math.round(w/H.length*100)+'% ('+H.length+')':'–';
   $('hist').innerHTML=H.length?H.slice(0,60).map(h=>`<div class="c"><div class="row"><span><b>${esc(h.sym)}</b>${tag(h.side)}</span><span class="v ${cl(h.pnl)}">${mk(sg(h.pct)+'% · '+sg(h.pnl)+' $')}</span></div>
-    <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)} · ${dt(h.closed)}</div></div>`).join(''):'<p class="mu">No closed trades yet</p>';
+    <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)}</div><div class="s">Opened ${ts(h.opened)} · Closed ${ts(h.closed)}</div></div>`).join(''):'<p class="mu">No closed trades yet</p>';
   $('open').style.display=TAB==='open'?'':'none';$('hist').style.display=TAB==='closed'?'':'none';
   $('tabs').innerHTML=[['open','Open ('+A.length+')'],['closed','Closed ('+H.length+')']].map(([k,l])=>`<button style="flex:1;padding:10px;${k===TAB?'border-color:var(--tx);font-weight:600':''}" onclick="setTAB('${k}')">${l}</button>`).join('');
   let u2=0,inv=0;
@@ -178,10 +188,10 @@ function calcMarket(){
   $('ths').innerHTML=[5,10,15,20,30].map(x=>`<button style="padding:4px 8px;margin-left:4px;${x===TH?'border-color:var(--tx)':''}" onclick="setTH(${x})">${x}%</button>`).join('');
   if(!D){$('upx').textContent=$('dnx').textContent='Binance data unavailable';return;}
   const up=D.filter(t=>+t.priceChangePercent>=TH),dn=D.filter(t=>+t.priceChangePercent<=-TH);
-  const f=a=>a.filter(t=>+t.quoteVolume>=1e5).length;
-  $('up').textContent=f(up);$('upx').textContent='of '+up.length+' total (volume 100K+ USDT)';
-  $('dn').textContent=f(dn);$('dnx').textContent='of '+dn.length+' total (volume 100K+ USDT)';
-  const liq=D.filter(t=>+t.quoteVolume>=1e5).sort((a,b)=>b.priceChangePercent-a.priceChangePercent);
+  const f=a=>a.filter(t=>+t.quoteVolume>=1e6).length;
+  $('up').textContent=f(up);$('upx').textContent='of '+up.length+' total (volume 1M+ USDT)';
+  $('dn').textContent=f(dn);$('dnx').textContent='of '+dn.length+' total (volume 1M+ USDT)';
+  const liq=D.filter(t=>+t.quoteVolume>=1e6).sort((a,b)=>b.priceChangePercent-a.priceChangePercent);
   const li=(a,c)=>a.map(t=>`<div class="row s"><span>${esc(t.symbol.slice(0,-4))}</span><span class="${c}">${sg(+t.priceChangePercent)}%</span></div>`).join('');
   $('tg').innerHTML='<div class="s">Top gainers</div>'+li(liq.slice(0,5),'g');
   $('tl').innerHTML='<div class="s">Top losers</div>'+li(liq.slice(-5).reverse(),'r');
