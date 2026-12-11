@@ -9,24 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-FUT_BASE = "https://fapi.binance.com/fapi/v1"          # USDT perpetuals (the ".P" pairs)
-SPOT_BASE = "https://data-api.binance.vision/api/v3"   # fallback only
-
-
-def _pick_base():
-    """Use Binance USDT-perpetual prices. If the futures API is unreachable from this
-    runner (for example HTTP 451 region block), fall back to spot and say so in the log."""
-    try:
-        r = requests.get(FUT_BASE + "/ping", timeout=4)
-        if r.status_code == 200:
-            return FUT_BASE
-        print(f"WARNING: futures price API returned {r.status_code}; using SPOT prices", flush=True)
-    except Exception as e:
-        print(f"WARNING: futures price API unreachable ({e}); using SPOT prices", flush=True)
-    return SPOT_BASE
-
-
-BASE = _pick_base()
+BASE = "https://data-api.binance.vision/api/v3"  # market data from Spot only
 
 # exchange trading (Binance Futures). Off unless TRADING=1 is set in the workflow.
 try:
@@ -67,9 +50,6 @@ BTC_DROP_1H = 1.0          # no new entries if BTC is down more than this % over
 # ---------- position sizing ----------
 TRADE_USD = 200
 MAX_OPEN = 10              # open trades at a time
-
-# ---------- funding guard ----------
-NO_LONG_FUNDING = 0.1      # skip LONGS when funding is +0.1% or higher
 
 # ---------- speed ----------
 WORKERS = 16               # parallel Binance data requests
@@ -279,22 +259,6 @@ def buy_5m(k5):
             and obv[-1] > obv_e[-1])
 
 
-def funding_rates():
-    """Latest funding rate in % for every USDT perpetual, or None if unavailable."""
-    try:
-        r = SESSION.get(f"{FUT_BASE}/premiumIndex", timeout=(3, 10))
-        r.raise_for_status()
-        out = {}
-        for x in r.json():
-            v = x.get("lastFundingRate")
-            if v not in (None, ""):
-                out[x["symbol"]] = float(v) * 100
-        return out
-    except Exception as e:
-        print("funding rate data unavailable:", e, flush=True)
-        return None
-
-
 def btc_check():
     """BTC change on CLOSED 1h candles only. Returns (change_4h, change_1h) or None."""
     try:
@@ -445,16 +409,13 @@ def scan():
         if vol >= MIN_VOLUME and MIN_CHANGE <= chg <= MAX_CHANGE:
             cands.append((s, chg, vol))
     cands.sort(key=lambda x: x[1], reverse=True)   # biggest gainers first
-    n_before = len(cands)
-    # funding-rate filter removed
-    n_fund = n_before - len(cands)
     print(f"BTC closed 4h/1h: {btc} | {len(cands)} gainers:",
           [(s, round(c, 1)) for s, c, v in cands],
           "| open:", list(active), flush=True)
 
     funnel.update(run=RUN_START, total=total, movers=len(cands), btc="ok", breakout=0,
                   dup=0, swing=0, m5=0, entered=0, failed=0, late=0)
-    funnel["funding_blocked"] = n_fund
+    funnel["funding_blocked"] = 0
     if btc is None:
         funnel["btc"] = "nodata"
         print("BTC data unavailable, no new entries", flush=True)
@@ -526,4 +487,51 @@ def scan():
                     close, stop, tp, qty = live["entry"], live["stop"], live["tp"], live["qty"]
                     note = (f"\nORDER PLACED [{fx.ENV}]: qty {live['qty_s']} at {p(close)}"
                             f" | stop and target orders set on the exchange"
-                            f"\nLeverage {live['lev']}x isolated | size
+                            f"\nLeverage {live['lev']}x isolated | size {TRADE_USD} USD"
+                            f" | margin ~{TRADE_USD / live['lev']:.2f} USD"
+                            f" | liquidation {p(live['liq']) if live['liq'] else 'n/a'}")
+                    if live["stop_beyond_liq"]:
+                        note += ("\nWARNING: the stop is beyond the liquidation price at "
+                                 f"{live['lev']}x - the position may be liquidated first")
+                except Exception as e:
+                    note = f"\nORDER NOT PLACED [{fx.ENV}]: {e}"
+            active[sym] = {
+                "entry": close, "stop": stop, "level": lvl,
+                "tp_px": tp, "qty": qty, "last": k15[-1][0],
+                "opened": int(time.time() * 1000), "side": "long", "step": 0, "live": live,
+            }
+            if LIVE and live is None:
+                active.pop(sym, None)
+                funnel["failed"] += 1
+            else:
+                funnel["entered"] += 1
+            touch()
+            save()
+            msg = (
+                f"{sym} LONG BREAKOUT\n"
+                f"24h: {chg:+.1f}% | Vol: {vol / 1e6:,.1f}M USDT\n"
+                f"BTC closed 4h: {b4:+.2f}% | 1h: {b1:+.2f}%\n"
+                f"15m 50-candle high: {p(lvl)}\n"
+                f"1h last {SWING_COUNT} swing highs: {' , '.join(p(x) for x in swings)} (price is above both)\n"
+                f"Entry ref (15m close): {p(close)}\n"
+                f"Stop: price -{MAX_LOSS_PCT * 100:.0f}% at {p(stop)}, or a 15m candle "
+                f"CLOSE below {p(lvl)} (-{(close - lvl) / close * 100:.1f}%), whichever first\n"
+                f"TP (+{TP_PCT * 100:.0f}%): {p(tp)}\n"
+                f"Trail: +5% -> stop to entry, +10% -> +5%, +15% -> +10% ... "
+                f"(I will alert each move)\n"
+                f"Position: {TRADE_USD} USD long (qty {qty:.6g})\n"
+                f"Max loss: {TRADE_USD * MAX_LOSS_PCT:.2f} USD | "
+                f"Profit at TP: {TRADE_USD * TP_PCT:.2f} USD"
+            )
+            telegram(msg + note)
+        except Exception as e:
+            print(sym, "error:", e, flush=True)
+
+
+try:
+    scan()
+except Exception as e:
+    print("scan error:", e, flush=True)
+    telegram(f"Gainers scanner error: {e}")
+save()
+print(f"done in {time.time() - RUN_START / 1000:.1f}s", flush=True)
