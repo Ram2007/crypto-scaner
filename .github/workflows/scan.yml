@@ -1,4 +1,4 @@
- name: gainers strategy
+name: gainers strategy
 
 on:
   workflow_dispatch:
