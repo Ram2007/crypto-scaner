@@ -1,85 +1,84 @@
-name: Binance Futures Scanners
+ name: gainers strategy
 
-on: workflow_dispatch
-
-concurrency:
-  group: futures-bot
-  cancel-in-progress: false
+on:
+  workflow_dispatch:
+  # The scanners are one-shot passes. Trigger them every 15 minutes (the 15m candle
+  # close) from your existing external scheduler, or uncomment the built-in schedule:
+  # schedule:
+  #   - cron: "1,16,31,46 * * * *"
 
 permissions:
   contents: write
+  actions: read                   # lets a scanner see whether a stop-manager run is alive
+
+concurrency:
+  group: scanner
+  cancel-in-progress: false
+
+env:
+  TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  TEST: "0"                       # set "1" to only send a connection + balance + Spot check
+  TRADING: "1"                    # "1" = place real orders on Binance Futures
+  SPOT_CACHE_TTL: "60"            # share ticker + candles between the 4 scanners (seconds)
+  STOP_PASS_MIN_GAP: "60"         # only one stop-management pass per minute across scanners
+  BINANCE_ENV: testnet            # testnet or live
+  LEVERAGE: "20"                  # 20x isolated; position size stays 200 USD notional (10 USD margin)
+  MAX_LEVERAGE: "20"              # same value (a symbol that rejects 20x steps down 10x, 5x...)
+  STOP_2021_POLICY: clamp         # -2021 never market-closes: rest the tightest legal stop
+  BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
+  BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
+  GITHUB_TOKEN: ${{ github.token }}
+  # For real money use BOTH: BINANCE_ENV: live  and  CONFIRM_LIVE: "YES"
+  # CONFIRM_LIVE: "YES"
 
 jobs:
-  run-scanners:
+  run:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
-
+    timeout-minutes: 5
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-          persist-credentials: true
+          fetch-depth: 1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -q -r requirements.txt
 
-      - name: Migrate old state filenames (one-time, idempotent)
+      - name: "Run the 4 scanners in parallel (no time limit, every coin is screened)"
         run: |
-          if [ -f state.json ] && [ ! -f state_gainers_gh.json ]; then
-            mv state.json state_gainers_gh.json
-            echo "renamed state.json -> state_gainers_gh.json"
-          fi
-          if [ -f state_short.json ] && [ ! -f state_gainers_short.json ]; then
-            mv state_short.json state_gainers_short.json
-            echo "renamed state_short.json -> state_gainers_short.json"
-          fi
+          rc=0
+          pids=""
+          start_all=$(date +%s)
+          for s in gainers_gh gainers_short rev_long rev_short; do
+            ( t0=$(date +%s)
+              python3 -u $s.py > $s.log 2>&1; c=$?
+              echo "$c" > "$RUNNER_TEMP/$s.rc"
+              echo "$s took $(( $(date +%s) - t0 ))s (exit $c)" > "$RUNNER_TEMP/$s.time" ) &
+            pids="$pids $!"
+          done
+          for p in $pids; do wait $p; done
+          echo "All scanners finished in $(( $(date +%s) - start_all ))s"
+          for s in gainers_gh gainers_short rev_long rev_short; do
+            cat "$RUNNER_TEMP/$s.time"
+            c=$(cat "$RUNNER_TEMP/$s.rc")
+            [ "$c" -eq 0 ] || { echo "::error::$s exited with $c"; rc=1; }
+          done
+          for s in gainers_gh gainers_short rev_long rev_short; do
+            echo "===== $s ====="; cat $s.log
+          done
+          exit $rc
 
-      - name: Prewarm market-data cache
-        run: |
-          python - <<'PY'
-          import common as cm
-          print("prewarm: base host   ", cm.BASE)
-          print("prewarm: spot symbols", len(cm.spot_symbols()))
-          print("prewarm: 24h tickers ", len(cm.tickers24()))
-          print("prewarm: BTC 1h      ", len(cm.klines("BTCUSDT", "1h", 8)))
-          print("prewarm done")
-          PY
-
-      - name: Run all four scanners in parallel
-        env:
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
-          BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
-          BINANCE_ENV: testnet
-          TRADING: "1"
-          LEVERAGE: "20"
-          RUN_HOURS: "5.5"
-          POLL_SECONDS: "2"
-          MANAGE_INTERVAL: "10"
-          WORKERS: "16"
-        run: |
-          python gainers_gh.py &
-          python gainers_short.py &
-          python rev_long.py &
-          python rev_short.py &
-          wait
-
-      - name: Persist state files
+      - name: Save state
         if: always()
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state_*.json registry.json 2>/dev/null || true
-          if git diff --staged --quiet; then
-            echo "No state changes to commit"
-          else
-            git commit -m "state: $(date -u +%FT%TZ)"
-            git push || echo "Push failed (concurrent run?) - state kept in runner"
-          fi
+          git config user.name "scanner-bot"
+          git config user.email "scanner-bot@users.noreply.github.com"
+          git add state*.json
+          git add manager_state.json 2>/dev/null || true
+          git diff --cached --quiet || (git commit -q -m "update state" && (git push -q || (git pull -q --rebase --autostash && git push -q)))
