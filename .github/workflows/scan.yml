@@ -82,3 +82,23 @@ jobs:
           git add state*.json
           git add manager_state.json 2>/dev/null || true
           git diff --cached --quiet || (git commit -q -m "update state" && (git push -q || (git pull -q --rebase --autostash && git push -q)))
+
+      - name: Publish dashboard to gh-pages
+        if: always()
+        run: |
+          set -e
+          git fetch -q origin gh-pages 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/pages"
+          if git show-ref --verify --quiet refs/remotes/origin/gh-pages; then
+            git worktree add -q -B gh-pages "$RUNNER_TEMP/pages" origin/gh-pages
+          else
+            git worktree add -q --orphan -b gh-pages "$RUNNER_TEMP/pages"
+          fi
+          cp index.html state.json state_short.json "$RUNNER_TEMP/pages/"
+          touch "$RUNNER_TEMP/pages/.nojekyll"
+          cd "$RUNNER_TEMP/pages"
+          git config user.name "scanner-bot"
+          git config user.email "scanner-bot@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -q -m "dashboard $(date -u +'%Y-%m-%d %H:%M UTC')"
+          git push -q origin HEAD:gh-pages
