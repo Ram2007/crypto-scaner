@@ -1,57 +1,60 @@
-name: gainers strategy
+name: Binance Futures Scanners
 
-on:
-  workflow_dispatch:
-
-permissions:
-  contents: write
+on: workflow_dispatch
 
 concurrency:
-  group: scanner
+  group: futures-bot
   cancel-in-progress: false
 
-env:
-  TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-  TEST: "0"                       # set "1" to only send a connection + balance check
-  TRADING: "1"                    # "1" = place real orders on Binance Futures
-  BINANCE_ENV: testnet            # testnet or live
-  MAX_LEVERAGE: "20"              # tries 20x, then 10x, 5x... ; position size stays 200 USD
-  BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
-  BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
-  # For real money use BOTH: BINANCE_ENV: live  and  CONFIRM_LIVE: "YES"
-  # CONFIRM_LIVE: "YES"
+permissions:
+  contents: write          # ← required for the persist step to git push
 
 jobs:
-  run:
+  run-scanners:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 360
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
+          persist-credentials: true
 
-      - name: Run the 4 scanners in parallel (200s safety limit)
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run all four scanners in parallel
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
+          BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
+          BINANCE_ENV: testnet
+          TRADING: "1"
+          LEVERAGE: "20"
+          RUN_HOURS: "5.5"
         run: |
-          python3 -c "import requests" 2>/dev/null || pip install -q requests
-          rc=0
-          pids=""
-          for s in gainers_gh gainers_short rev_long rev_short; do
-            timeout 200 python3 -u $s.py > $s.log 2>&1 &
-            pids="$pids $!:$s"
-          done
-          for ps in $pids; do
-            wait ${ps%%:*} || { [ $? -eq 124 ] || rc=1; }     # 124 = stopped at the time limit
-          done
-          for s in gainers_gh gainers_short rev_long rev_short; do
-            echo "===== $s ====="; cat $s.log
-          done
-          exit $rc
+          python gainers_gh.py &
+          python gainers_short.py &
+          python rev_long.py &
+          python rev_short.py &
+          wait
 
-      - name: Save state
+      - name: Persist state files
         if: always()
         run: |
-          git config user.name "scanner-bot"
-          git config user.email "scanner-bot@users.noreply.github.com"
-          git add state*.json
-          git diff --cached --quiet || (git commit -q -m "update state" && (git push -q || (git pull -q --rebase && git push -q)))
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state_*.json registry.json 2>/dev/null || true
+          if git diff --staged --quiet; then
+            echo "No state changes to commit"
+          else
+            git commit -m "state: $(date -u +%FT%TZ)"
+            git push || echo "Push failed (concurrent run?) - state kept in runner"
+          fi
