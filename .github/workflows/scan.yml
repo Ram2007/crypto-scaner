@@ -20,7 +20,7 @@ env:
   TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
   TEST: "0"                       # set "1" to only send a connection + balance + Spot check
   TRADING: "1"                    # "1" = place real orders on Binance Futures
-  SPOT_CACHE_TTL: "60"            # share ticker + candles between the 4 scanners (seconds)
+  SPOT_CACHE_TTL: "60"            # share ticker + candles between the 2 scanners (seconds)
   STOP_PASS_MIN_GAP: "60"         # only one stop-management pass per minute across scanners
   BINANCE_ENV: testnet            # testnet or live
   LEVERAGE: "20"                  # 20x isolated; position size stays 200 USD notional (10 USD margin)
@@ -50,12 +50,12 @@ jobs:
       - name: Install dependencies
         run: pip install -q -r requirements.txt
 
-      - name: "Run the 4 scanners in parallel (no time limit, every coin is screened)"
+      - name: "Run the 2 scanners in parallel (no time limit, every coin is screened)"
         run: |
           rc=0
           pids=""
           start_all=$(date +%s)
-          for s in gainers_gh gainers_short rev_long rev_short; do
+          for s in gainers_gh gainers_short; do
             ( t0=$(date +%s)
               python3 -u $s.py > $s.log 2>&1; c=$?
               echo "$c" > "$RUNNER_TEMP/$s.rc"
@@ -64,12 +64,12 @@ jobs:
           done
           for p in $pids; do wait $p; done
           echo "All scanners finished in $(( $(date +%s) - start_all ))s"
-          for s in gainers_gh gainers_short rev_long rev_short; do
+          for s in gainers_gh gainers_short; do
             cat "$RUNNER_TEMP/$s.time"
             c=$(cat "$RUNNER_TEMP/$s.rc")
             [ "$c" -eq 0 ] || { echo "::error::$s exited with $c"; rc=1; }
           done
-          for s in gainers_gh gainers_short rev_long rev_short; do
+          for s in gainers_gh gainers_short; do
             echo "===== $s ====="; cat $s.log
           done
           exit $rc
