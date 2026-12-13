@@ -59,7 +59,6 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <div class="c"><div class="s">Win rate</div><div class="big" id="wr">–</div></div>
 </div>
 <div id="mkt">
-<div class="grid" id="maj"></div>
 <h2>FILTERS (coins left after each step, last run)</h2>
 <div class="c" id="fun"></div>
 </div>
@@ -115,7 +114,7 @@ const sg=x=>(x>=0?'+':'')+x.toFixed(2);
 const cl=x=>x>=0?'g':'r';
 const tag=(s,st)=>`<span class="tag ${s}">${s.toUpperCase()}</span>`+(st==='reversal'?'<span class="tag">REVERSAL</span>':'');
 // exact time with seconds (real clock time saved by the bots)
-const ts=ms=>ms?new Date(ms).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'–';
+const ts=ms=>ms?new Date(ms).toLocaleString([], {day:'numeric',month:'short',hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true}):'–';
 // stop loss and next stop move, worked out from the strategy rules
 // (5% hard stop, +5% ladder: every +5% in profit the stop moves up/down one step)
 const SL=0.05,LAD=5,TPL=1,TPS=0.95;
@@ -165,20 +164,18 @@ function drawFunnel(){
   // bar width = share of the coins that passed the 24h move + volume filter
   const bar=(f,k)=>{const m=v(f,'movers'),x=v(f,k);return m&&x!==null?`<i style="display:block;height:3px;border-radius:2px;margin-top:3px;background:var(--g);opacity:.7;width:${Math.min(100,x/m*100)}%"></i>`:'';};
   const td='text-align:right;padding:5px 4px;min-width:46px';
-  const R=(l,k,sub)=>`<tr><td style="padding:5px 0">${l}${sub?`<div class="s" style="margin:0">${sub}</div>`:''}</td>`+
+  const R=(l,k)=>`<tr><td style="padding:5px 0">${l}</td>`+
     F.map(f=>`<td style="${td}"><b>${n(v(f,k))}</b>${bar(f,k)}</td>`).join('')+'</tr>';
   const t=ms=>ms?ts(ms):'–';
   const notes=F.map((f,i)=>f&&(f.dup||f.failed||f.late)?['Mom long','Mom short','Rev long','Rev short'][i]+': '+[f.dup?f.dup+' already alerted':'',f.failed?f.failed+' order failed':'',f.late?f.late+' not checked (time limit)':''].filter(Boolean).join(', '):'').filter(Boolean).join(' · ');
   $('fun').innerHTML=`<table style="width:100%;border-collapse:collapse;font-size:14px">
     <tr class="s"><td></td><td colspan="2" style="text-align:center;border-bottom:1px solid var(--b)">Momentum</td><td colspan="2" style="text-align:center;border-bottom:1px solid var(--b)">Reversal</td></tr>
     <tr class="s"><td></td>${['Long','Short','Long','Short'].map(x=>`<td style="text-align:right;padding:2px 4px">${x}</td>`).join('')}</tr>
-    ${R('All USDT coins','total','stable and wrapped coins excluded')}
-    ${R('24h move and volume 1M+','movers','momentum: long up 10%+, short down 10%+<br>reversal: long down 14%+, short up 14%+')}
+    ${R('24h move and volume 1M+','movers')}
     <tr><td style="padding:5px 0">BTC filter</td>${F.map(f=>`<td style="${td}">${btc(f)}</td>`).join('')}</tr>
-    ${R('15m 50-candle break','breakout','long: breakout of the 50-candle high<br>short: breakdown of the 50-candle low')}
-    ${R('1h beyond 2 swings','swing','2 swing highs (long) / lows (short)')}
-    ${R('5m confirmation','m5','EMA 12/26, RSI, MACD, OBV')}
-    ${R('Orders placed','entered')}
+    ${R('15m 50-candle break','breakout')}
+    ${R('1h beyond 2 swings','swing')}
+    ${R('5m confirmation','m5')}
     </table>
     ${notes?`<div class="s" style="margin-top:8px">${notes}</div>`:''}
     <div class="s">Latest scanner run: ${t(Math.max(0,...F.map(f=>v(f,'run')||0)))}</div>`;
@@ -199,17 +196,16 @@ function render(){
     <div class="bar"><i style="left:${pos}%"></i></div>
     <div class="row s"><span>Stop loss ${fp(q.stop)} (${pcs(q.stop,t.entry)})</span><span>Now ${p?fp(p):'…'}</span><span>Next SL ${q.nx?fp(q.trig)+' ('+pcs(q.trig,t.entry)+')':'none'}</span></div>
     <div class="row s"><span>Entry ${fp(t.entry)}</span><span>Qty ${+t.qty.toPrecision(5)}</span><span>Stop: ${stage}</span></div>
-    ${q.nx?`<div class="s">At ${fp(q.trig)} the stop moves to ${fp(q.ns)} (${q.nx===LAD?'breakeven':pcs(q.ns,t.entry)})</div>`:''}
-    ${q.n===0?`<div class="s">Also exit if a 15m candle closes ${sh?'above':'below'} ${fp(t.level)}</div>`:''}
-    <div class="s">Opened ${ts(t.opened)}</div></div>`;}).join(''):'<p class="mu">No open trades</p>';
+    <div class="s">${ts(t.opened)}</div></div>`;}).join(''):'<p class="mu">No open trades</p>';
   $('un').textContent=mk(A.length?sg(un)+' $':'–');$('un').className='big '+(A.length?cl(un):'');
   const re=H.reduce((a,h)=>a+h.pnl,0),w=H.filter(h=>h.pnl>0).length;
   $('re').textContent=mk(H.length?sg(re)+' $':'–');$('re').className='big '+(H.length?cl(re):'');
   $('wr').textContent=H.length?Math.round(w/H.length*100)+'% ('+H.length+')':'–';
-  $('hist').innerHTML=(H.length?`<div class="row" style="align-items:center;margin-bottom:8px"><span class="s">${H.length} closed trades</span><button onclick="exportHist()">Export history (CSV)</button></div>`:'')+(H.length?H.slice(0,60).map(h=>`<div class="c"><div class="row"><span><b>${esc(h.sym)}</b>${tag(h.side,h.strat)}</span><span class="v ${cl(h.pnl)}">${mk(sg(h.pct)+'% · '+sg(h.pnl)+' $')}</span></div>
-    <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)}</div><div class="s">Opened ${ts(h.opened)} · Closed ${ts(h.closed)}</div></div>`).join(''):'<p class="mu">No closed trades yet</p>');
-  $('open').style.display=TAB==='open'?'':'none';$('hist').style.display=TAB==='closed'?'':'none';
-  $('tabs').innerHTML=[['open','Open ('+A.length+')'],['closed','Closed ('+H.length+')']].map(([k,l])=>`<button style="flex:1;padding:10px;${k===TAB?'border-color:var(--tx);font-weight:600':''}" onclick="setTAB('${k}')">${l}</button>`).join('');
+  const HT=TAB==='profit'?H.filter(h=>h.pnl>0):TAB==='loss'?H.filter(h=>h.pnl<=0):H;
+  $('hist').innerHTML=(HT.length?`<div class="row" style="align-items:center;margin-bottom:8px"><span class="s">${HT.length} trades</span><button onclick="exportHist()">Export history (CSV)</button></div>`:'')+(HT.length?HT.slice(0,60).map(h=>`<div class="c"><div class="row"><span><b>${esc(h.sym)}</b>${tag(h.side,h.strat)}</span><span class="v ${cl(h.pnl)}">${mk(sg(h.pct)+'% · '+sg(h.pnl)+' $')}</span></div>
+    <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)}</div><div class="s">Opened ${ts(h.opened)} · Closed ${ts(h.closed)}</div></div>`).join(''):'<p class="mu">No trades here yet</p>');
+  $('open').style.display=TAB==='open'?'':'none';$('hist').style.display=TAB!=='open'?'':'none';
+  $('tabs').innerHTML=[['open','Open ('+A.length+')'],['profit','Profit ('+H.filter(h=>h.pnl>0).length+')'],['loss','Loss ('+H.filter(h=>h.pnl<=0).length+')']].map(([k,l])=>`<button style="flex:1;padding:10px;${k===TAB?'border-color:var(--tx);font-weight:600':''}" onclick="setTAB('${k}')">${l}</button>`).join('');
   let u2=0,inv=0;
   S.act.forEach(t=>{if((t.opened||0)<RESET_AT)return;inv+=t.entry*t.qty;const p=P[t.sym];if(p)u2+=(t.side==='short'?t.entry-p:p-t.entry)*t.qty;});
   const rl=S.his.reduce((a,h)=>(h.closed||0)>=RESET_AT?a+h.pnl:a,0),eq=START+rl+u2;
@@ -223,7 +219,7 @@ function setTAB(x){TAB=x;render();}
 function exportHist(){
   const rows=S.his.filter(x=>FL==='all'||x.side===FL).slice().reverse();
   if(!rows.length){alert('No closed trades to export yet');return;}
-  const iso=ms=>ms?new Date(ms).toISOString():'';
+  const iso=ms=>ms?new Date(ms).toLocaleString('en-US',{timeZone:'UTC',year:'numeric',month:'2-digit',day:'2-digit',hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true}):'';
   const q=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
   const head=['symbol','side','strategy','opened_utc','closed_utc','entry','exit','pct','pnl_usd','reason'];
   const lines=[head.join(',')].concat(rows.map(h=>[h.sym,h.side,h.strat,iso(h.opened),iso(h.closed),h.entry,h.exit,h.pct,h.pnl,h.msg].map(q).join(',')));
@@ -232,25 +228,10 @@ function exportHist(){
   a.href=URL.createObjectURL(blob);a.download='trade-history-'+(FL==='all'?'all':FL)+'-'+d+'.csv';
   document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
-async function loadMajors(){
-  const u=SPOT;
-  try{
-    const out=await Promise.all(['BTCUSDT','ETHUSDT'].map(async s=>{
-      const [t,k]=await Promise.all([fetch(u+'ticker/24hr?symbol='+s).then(r=>r.json()),
-        fetch(u+'klines?symbol='+s+'&interval=1h&limit=3').then(r=>r.json())]);
-      const c=k.map(x=>+x[4]);                       // last closed 1h candles + the running one
-      const h1=c.length>1?(c[c.length-1]/c[c.length-2]-1)*100:0;
-      return {n:s.replace('USDT',''),p:+t.lastPrice,d:+t.priceChangePercent,h:h1};
-    }));
-    $('maj').innerHTML=out.map(o=>`<div class="c"><div class="s">${o.n}</div><div class="big">${fp(o.p)}</div>
-      <div class="s"><span class="${cl(o.d)}">${sg(o.d)}% 24h</span> · <span class="${cl(o.h)}">${sg(o.h)}% 1h</span></div></div>`).join('');
-  }catch(e){$('maj').innerHTML='<div class="c"><div class="s">Market data unavailable</div></div>';}
-}
 async function refresh(){
   $('upd').textContent='Loading…';
   try{await loadState();await loadPrices();}catch(e){$('upd').textContent='Cannot load state files';}
   render();
-  loadMajors();
 }
 refresh();
 setInterval(refresh,60000);
