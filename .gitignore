@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+manager_state.json.tmp
+manager_state.json.bad-*
+*.log
+
+# shared short-lived data cache (SPOT_CACHE_TTL)
+.cache/
