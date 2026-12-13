@@ -1,1 +1,1 @@
-{"active": {}, "alerted": [], "history": [], "updated": null, "last_run": 1797147053951, "funnel": {"run": 1797147053951, "total": 525, "movers": 4, "btc": "ok"}}
+{"active": {}, "alerted": ["MOVRUSDT|1797147900000"], "history": [], "updated": null, "last_run": 1797149293948, "funnel": {"run": 1797149293948, "total": 525, "movers": 9, "btc": "ok", "failed": 1}}
