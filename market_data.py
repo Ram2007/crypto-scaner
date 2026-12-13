@@ -286,7 +286,7 @@ def _scale(rows, mult):
     return out
 
 
-# Short-lived disk cache so the four scanners in one workflow run share downloads
+# Short-lived disk cache so the scanners in one workflow run share downloads
 # (the 24h ticker and the same candles). Off unless SPOT_CACHE_TTL > 0.
 CACHE_DIR = os.environ.get("SPOT_CACHE_DIR", ".cache")
 CACHE_TTL = float(os.environ.get("SPOT_CACHE_TTL", "0") or 0)

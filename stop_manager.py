@@ -1,4 +1,4 @@
-"""Continuous stop-loss manager for the four strategies.
+"""Stop-loss manager for the two momentum strategies.
 
 Runs independently of signal scanning. Every POLL seconds it
   1. reads the REAL positions and conditional orders from Binance Futures,
@@ -42,21 +42,18 @@ log = logging.getLogger("manager")
 
 STATE_FILE = os.environ.get("MANAGER_STATE_FILE", "manager_state.json")
 
-# the four scanners' state files -> (side, Telegram tag used by that scanner)
+# the scanners' state files -> (side, Telegram tag used by that scanner)
 import tg_msgs
 
-LABELS = {"state.json": "Gainers", "state_short.json": "Gainers",
-          "state_rev_long.json": "Reversal", "state_rev_short.json": "Reversal"}
+LABELS = {"state.json": "Gainers", "state_short.json": "Gainers"}
 
 STRATEGIES = {
     "state.json": ("long", ""),
     "state_short.json": ("short", ""),
-    "state_rev_long.json": ("long", "[REVERSAL LONG] "),
-    "state_rev_short.json": ("short", "[REVERSAL SHORT] "),
 }
 
 # risk parameters, identical to the strategy files
-MAX_LOSS_PCT = 0.05
+MAX_LOSS_PCT = 0.03        # hard stop: never lose more than 3% from entry
 LADDER_STEP = trail.LADDER_STEP
 LEVEL_TF_MS = 15 * 60 * 1000
 

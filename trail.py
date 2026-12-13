@@ -1,4 +1,4 @@
-"""Pure trailing-stop maths (no network, no state): the 5% ladder used by all four
+"""Pure trailing-stop maths (no network, no state): the 5% ladder used by both
 strategies, plus the stop-validity helpers behind the -2021 handling.
 
 Ladder (unchanged from the scanners):

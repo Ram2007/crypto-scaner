@@ -6,7 +6,7 @@ import ast
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCANNERS = ["gainers_gh.py", "gainers_short.py", "rev_long.py", "rev_short.py"]
+SCANNERS = ["gainers_gh.py", "gainers_short.py"]
 
 
 def load(fname, name, env):
@@ -81,7 +81,7 @@ def test_short_no_repeat_mirror():
     assert fn("AAAUSDT", _closes((T + 1, 99), (T + 2, 101)), (0, 100.0, 0, 0)) is True  # reset inside range
 
 
-def test_all_four_scanners_use_the_rule():
+def test_all_scanners_use_the_rule():
     for f in SCANNERS:
         src = open(os.path.join(ROOT, f)).read()
         assert "if not new_breakout(sym, k15, sig):" in src, f

@@ -112,7 +112,7 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const fp=x=>x>=1?x.toFixed(4):String(Number(x.toPrecision(4)));
 const sg=x=>(x>=0?'+':'')+x.toFixed(2);
 const cl=x=>x>=0?'g':'r';
-const tag=(s,st)=>`<span class="tag ${s}">${s.toUpperCase()}</span>`+(st==='reversal'?'<span class="tag">REVERSAL</span>':'');
+const tag=(s,st)=>`<span class="tag ${s}">${s.toUpperCase()}</span>`;
 // exact time with seconds (real clock time saved by the bots)
 const ts=ms=>ms?new Date(ms).toLocaleString([], {day:'numeric',month:'short',hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true}):'–';
 // stop loss and next stop move, worked out from the strategy rules
@@ -126,9 +126,8 @@ function lv(t){const sh=t.side==='short',n=t.step||0,d=sh?-1:1;
 const pcs=(a,b)=>sg((a/b-1)*100)+'%';
 let S={act:[],his:[],up:0,fn:[]},P={};
 async function getJ(u){try{const r=await fetch(u+'?t='+Date.now(),{cache:'no-store'});return r.ok?await r.json():null;}catch(e){return null;}}
-// four scanners: momentum (long after a pump, short after a drop) and reversal (long after a drop, short after a pump)
-const SRC=[['state.json','long','momentum'],['state_short.json','short','momentum'],
-           ['state_rev_long.json','long','reversal'],['state_rev_short.json','short','reversal']];
+// two scanners: momentum long (after a pump) and momentum short (after a drop)
+const SRC=[['state.json','long','momentum'],['state_short.json','short','momentum']];
 async function loadState(){
   const D=await Promise.all(SRC.map(x=>getJ(x[0])));
   const act=[],his=[];
@@ -167,10 +166,10 @@ function drawFunnel(){
   const R=(l,k)=>`<tr><td style="padding:5px 0">${l}</td>`+
     F.map(f=>`<td style="${td}"><b>${n(v(f,k))}</b>${bar(f,k)}</td>`).join('')+'</tr>';
   const t=ms=>ms?ts(ms):'–';
-  const notes=F.map((f,i)=>f&&(f.dup||f.failed||f.late)?['Mom long','Mom short','Rev long','Rev short'][i]+': '+[f.dup?f.dup+' already alerted':'',f.failed?f.failed+' order failed':'',f.late?f.late+' not checked (time limit)':''].filter(Boolean).join(', '):'').filter(Boolean).join(' · ');
+  const notes=F.map((f,i)=>f&&(f.dup||f.failed||f.late)?['Mom long','Mom short'][i]+': '+[f.dup?f.dup+' already alerted':'',f.failed?f.failed+' order failed':'',f.late?f.late+' not checked (time limit)':''].filter(Boolean).join(', '):'').filter(Boolean).join(' · ');
   $('fun').innerHTML=`<table style="width:100%;border-collapse:collapse;font-size:14px">
-    <tr class="s"><td></td><td colspan="2" style="text-align:center;border-bottom:1px solid var(--b)">Momentum</td><td colspan="2" style="text-align:center;border-bottom:1px solid var(--b)">Reversal</td></tr>
-    <tr class="s"><td></td>${['Long','Short','Long','Short'].map(x=>`<td style="text-align:right;padding:2px 4px">${x}</td>`).join('')}</tr>
+    <tr class="s"><td></td><td colspan="2" style="text-align:center;border-bottom:1px solid var(--b)">Momentum</td></tr>
+    <tr class="s"><td></td>${['Long','Short'].map(x=>`<td style="text-align:right;padding:2px 4px">${x}</td>`).join('')}</tr>
     ${R('24h move and volume 1M+','movers')}
     <tr><td style="padding:5px 0">BTC filter</td>${F.map(f=>`<td style="${td}">${btc(f)}</td>`).join('')}</tr>
     ${R('15m 50-candle break','breakout')}

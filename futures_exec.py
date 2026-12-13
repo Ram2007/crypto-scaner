@@ -69,7 +69,7 @@ def _env_float(name, default):
 MAX_LEVERAGE = _env_int("MAX_LEVERAGE", _env_int("LEVERAGE", 20, 1, 125), 1, 125)   # LEVERAGE is an alias
 LEVERAGE = MAX_LEVERAGE                       # backwards-compatible name
 LEVERAGE_LADDER = (125, 100, 75, 50, 25, 20, 10, 5, 3, 2, 1)
-# Combined limit across ALL four scanners: total open positions on the account.
+# Combined limit across ALL scanners: total open positions on the account.
 MAX_TOTAL_OPEN = _env_int("MAX_TOTAL_OPEN", 10, 1, 500)
 
 # What to do when a new trailing stop would trigger immediately (-2021):
