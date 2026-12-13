@@ -62,8 +62,8 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <h2>FILTERS (coins left after each step, last run)</h2>
 <div class="c" id="fun"></div>
 </div>
-<div class="row" style="margin-top:14px;align-items:center"><span class="s">Show trades</span><span id="flt"></span></div>
 <div id="tabs" style="display:flex;gap:8px;margin:16px 0 10px"></div>
+<div id="subtabs" style="display:none;gap:8px;margin:0 0 10px"></div>
 <div id="open"></div>
 <div id="hist"></div>
 <script>
@@ -182,9 +182,8 @@ function drawFunnel(){
 }
 function render(){
   drawFunnel();
-  const m=x=>FL==='all'||x.side===FL;
+  const m=()=>true;
   const A=S.act.filter(m),H=S.his.filter(m).reverse();let un=0;
-  $('flt').innerHTML=['all','long','short'].map(x=>`<button style="padding:4px 8px;margin-left:4px;${x===FL?'border-color:var(--tx)':''}" onclick="setFL('${x}')">${x[0].toUpperCase()+x.slice(1)}</button>`).join('');
   $('n').textContent=A.length;
   $('open').innerHTML=A.length?A.map(t=>{
     const sh=t.side==='short',p=P[t.sym],q=lv(t);
@@ -201,11 +200,13 @@ function render(){
   const re=H.reduce((a,h)=>a+h.pnl,0),w=H.filter(h=>h.pnl>0).length;
   $('re').textContent=mk(H.length?sg(re)+' $':'–');$('re').className='big '+(H.length?cl(re):'');
   $('wr').textContent=H.length?Math.round(w/H.length*100)+'% ('+H.length+')':'–';
-  const HT=TAB==='profit'?H.filter(h=>h.pnl>0):TAB==='loss'?H.filter(h=>h.pnl<=0):H;
+  const HT=TAB!=='closed'?[]:SUB==='profit'?H.filter(h=>h.pnl>0):H.filter(h=>h.pnl<=0);
+  $('subtabs').style.display=TAB==='closed'?'flex':'none';
+  $('subtabs').innerHTML=TAB==='closed'?[['profit','Profit ('+H.filter(h=>h.pnl>0).length+')'],['loss','Loss ('+H.filter(h=>h.pnl<=0).length+')']].map(([k,l])=>`<button style="flex:1;padding:8px;${k===SUB?'border-color:var(--tx);font-weight:600':''}" onclick="setSUB('${k}')">${l}</button>`).join(''):'';
   $('hist').innerHTML=(HT.length?`<div class="row" style="align-items:center;margin-bottom:8px"><span class="s">${HT.length} trades</span><button onclick="exportHist()">Export history (CSV)</button></div>`:'')+(HT.length?HT.slice(0,60).map(h=>`<div class="c"><div class="row"><span><b>${esc(h.sym)}</b>${tag(h.side,h.strat)}</span><span class="v ${cl(h.pnl)}">${mk(sg(h.pct)+'% · '+sg(h.pnl)+' $')}</span></div>
     <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)}</div><div class="s">Opened ${ts(h.opened)} · Closed ${ts(h.closed)}</div></div>`).join(''):'<p class="mu">No trades here yet</p>');
-  $('open').style.display=TAB==='open'?'':'none';$('hist').style.display=TAB!=='open'?'':'none';
-  $('tabs').innerHTML=[['open','Open ('+A.length+')'],['profit','Profit ('+H.filter(h=>h.pnl>0).length+')'],['loss','Loss ('+H.filter(h=>h.pnl<=0).length+')']].map(([k,l])=>`<button style="flex:1;padding:10px;${k===TAB?'border-color:var(--tx);font-weight:600':''}" onclick="setTAB('${k}')">${l}</button>`).join('');
+  $('open').style.display=TAB==='open'?'':'none';$('hist').style.display=TAB==='closed'?'':'none';
+  $('tabs').innerHTML=[['open','Open ('+A.length+')'],['closed','Closed ('+H.length+')']].map(([k,l])=>`<button style="flex:1;padding:10px;${k===TAB?'border-color:var(--tx);font-weight:600':''}" onclick="setTAB('${k}')">${l}</button>`).join('');
   let u2=0,inv=0;
   S.act.forEach(t=>{if((t.opened||0)<RESET_AT)return;inv+=t.entry*t.qty;const p=P[t.sym];if(p)u2+=(t.side==='short'?t.entry-p:p-t.entry)*t.qty;});
   const rl=S.his.reduce((a,h)=>(h.closed||0)>=RESET_AT?a+h.pnl:a,0),eq=START+rl+u2;
@@ -213,11 +214,12 @@ function render(){
   $('pv').className='big '+cl(eq-START);
   $('pvx').textContent=mk(sg((eq/START-1)*100)+'% · Invested $'+inv.toFixed(0)+' · Cash $'+(START+rl-inv).toFixed(0));
 }
-const START=2000;const RESET_AT=1797085200000;let FL='all',TAB='open';function setFL(x){FL=x;render();}
+const START=2000;const RESET_AT=1797085200000;let TAB='open',SUB='profit';
+function setSUB(x){SUB=x;render();}
 function setTAB(x){TAB=x;render();}
 // ---- export closed-trade history as CSV (respects the All / Long / Short filter)
 function exportHist(){
-  const rows=S.his.filter(x=>FL==='all'||x.side===FL).slice().reverse();
+  const rows=S.his.slice().reverse();
   if(!rows.length){alert('No closed trades to export yet');return;}
   const iso=ms=>ms?new Date(ms).toLocaleString('en-US',{timeZone:'UTC',year:'numeric',month:'2-digit',day:'2-digit',hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true}):'';
   const q=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
@@ -225,15 +227,5 @@ function exportHist(){
   const lines=[head.join(',')].concat(rows.map(h=>[h.sym,h.side,h.strat,iso(h.opened),iso(h.closed),h.entry,h.exit,h.pct,h.pnl,h.msg].map(q).join(',')));
   const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a'),d=new Date().toISOString().slice(0,10);
-  a.href=URL.createObjectURL(blob);a.download='trade-history-'+(FL==='all'?'all':FL)+'-'+d+'.csv';
-  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
-}
-async function refresh(){
-  $('upd').textContent='Loading…';
-  try{await loadState();await loadPrices();}catch(e){$('upd').textContent='Cannot load state files';}
-  render();
-}
-refresh();
-setInterval(refresh,60000);
-</script>
-</body></html>
+  a.href=URL.createObjectURL(blob);a.download='trade-history-'+d+'.csv';
+  document.body.appendChild(a);a.click();a.r
