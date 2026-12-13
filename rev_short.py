@@ -40,6 +40,7 @@ VOL_MAX_PCT_BTC = 5.0
 
 # ---------- 15m entry ----------
 LOOKBACK_15M = 50          # 15m candles that define the breakdown low
+EXCLUDE_LAST_15M = 3       # the latest N closed candles are not part of that range
 
 # ---------- 1h trend ----------
 SWING_COUNT = 2            # price must beat the last 2 confirmed 1h swing lows
@@ -137,6 +138,11 @@ except Exception:
     state = {}
 active = state.get("active", {})
 alerted = state.get("alerted", [])
+used = state.get("used", {})      # {sym: {"lvl", "t"}}: breakout level last traded per coin
+for _k in alerted:                # coins alerted before this record existed: keep their last candle time
+    _s, _, _t = _k.rpartition("|")
+    if _t.isdigit() and int(_t) > used.get(_s, {}).get("t", 0):
+        used[_s] = {"lvl": None, "t": int(_t)}
 history = state.get("history", [])
 funnel = {}                             # coins left after each filter, this run (dashboard)
 updated = state.get("updated")          # ms timestamp of the last real change
@@ -156,7 +162,7 @@ def touch():
 
 def save():
     with open(STATE_FILE, "w") as f:
-        json.dump({"active": active, "alerted": alerted[-500:],
+        json.dump({"active": active, "alerted": alerted[-500:], "used": dict(list(used.items())[-300:]),
                    "history": history[-300:], "updated": updated,
                    "last_run": RUN_START, "funnel": funnel}, f)
 
@@ -238,13 +244,26 @@ def entry_signal(k15):
     """15m: latest closed candle closes below the low of the previous 50.
     Returns (candle_time, breakdown_level, entry_close, stop)."""
     i = len(k15) - 1
-    if i < LOOKBACK_15M:
+    end = i - EXCLUDE_LAST_15M + 1          # exclusive: the latest 3 candles are skipped
+    if end - LOOKBACK_15M < 0:
         return None
-    lvl = min(float(c[3]) for c in k15[i - LOOKBACK_15M:i])
+    lvl = min(float(c[3]) for c in k15[end - LOOKBACK_15M:end])
     c = float(k15[i][4])
     if c < lvl:
         return k15[i][0], lvl, c, c * (1 + MAX_LOSS_PCT)   # hard stop at +5%
     return None
+
+
+def new_breakout(sym, k15, sig):
+    """Allow a new entry on a coin only if a NEW breakout level has been set since the last
+    trade on it, or price has closed back inside the range since then."""
+    u = used.get(sym)
+    if not u:
+        return True
+    ref = u["lvl"] if u.get("lvl") is not None else sig[1]     # legacy record: judge against this level
+    if sig[1] < ref:                 # a lower breakdown level has been set
+        return True
+    return any(float(c[4]) >= ref for c in k15 if c[0] > u["t"])   # reset back inside the range
 
 
 def last_swings_low_1h(k1h, count=SWING_COUNT):
@@ -532,7 +551,7 @@ def scan():
             if not sig:
                 return None
             bump("breakout")
-            if '{}|{}'.format(sym, sig[0]) in alerted:
+            if not new_breakout(sym, k15, sig):
                 bump("dup")
                 return None
             swings = last_swings_low_1h(closed_klines(sym, "1h", 100))   # Step 2: 1h, 2 swing lows
@@ -580,6 +599,7 @@ def scan():
             bt, lvl, close, stop = sig
             key = '{}|{}'.format(sym, bt)
             alerted.append(key)
+            used[sym] = {"lvl": lvl, "t": bt}
             risk = stop - close
             if risk <= 0:
                 continue
@@ -615,7 +635,7 @@ def scan():
             touch()
             save()
             if note.startswith("\nORDER NOT PLACED"):
-                telegram("⚠️ " + note.strip())
+                telegram(f"⚠️ Reversal {sym} " + note.strip())
             else:
                 telegram(tg_msgs.entry("Reversal", sym, "short", close, stop, env=fx.ENV if LIVE else ""))
         except Exception as e:
