@@ -15,14 +15,16 @@ except ImportError:
 LIVE = os.environ.get("TRADING") == "1" and fx is not None
 
 # ---------- risk (identical for all four strategies) ----------
-TP_PCT = 0.0                 # no target
-LADDER_STEP = 5              # +5% -> stop to entry, +10% -> +5%, ...
-MAX_LOSS_PCT = 0.03          # never lose more than 3% from entry
+TP_PCT = 0.0
+LADDER_STEP = 5
+MAX_LOSS_PCT = 0.03
 TRADE_USD = 200
-POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "5"))
-MANAGE_INTERVAL = int(os.environ.get("MANAGE_INTERVAL", "15"))
-RUN_HOURS = float(os.environ.get("RUN_HOURS", "5.5"))
-WORKERS = 16
+
+# ---------- speed (env-tunable) ----------
+POLL_SECONDS    = int(os.environ.get("POLL_SECONDS", "2"))
+MANAGE_INTERVAL = int(os.environ.get("MANAGE_INTERVAL", "10"))
+WORKERS         = int(os.environ.get("WORKERS", "16"))
+RUN_HOURS       = float(os.environ.get("RUN_HOURS", "5.5"))
 
 LOOKBACK_15M = 50
 SWING_COUNT = 2
@@ -44,11 +46,17 @@ WRAPPED = {
 }
 
 _STOP = threading.Event()
+# shared pool for parallel 1h + 5m fetch inside screen(); reused across calls
+_SUB = ThreadPoolExecutor(max_workers=64)
 
 
 def _term(*_):
     print("stop signal - saving state", flush=True)
     _STOP.set()
+    try:
+        _SUB.shutdown(wait=False)
+    except Exception:
+        pass
 
 
 signal.signal(signal.SIGTERM, _term)
@@ -147,7 +155,6 @@ def _finish_live(cfg, sym, t, msg):
 
 
 def manage_one(cfg, sym, t):
-    """Returns False when the trade is finished. Runs every MANAGE_INTERVAL s."""
     side = cfg["side"]
 
     if t.get("live") and fx:
@@ -163,7 +170,6 @@ def manage_one(cfg, sym, t):
 
     gain = _pct_gain(t["entry"], px, side)
 
-    # hard stop breached (belt & braces if the exchange stop did not fire)
     if gain <= -MAX_LOSS_PCT * 100:
         if t.get("live") and fx:
             fx.close_position(sym, side)
@@ -174,7 +180,6 @@ def manage_one(cfg, sym, t):
         cm.release_slot(sym)
         return False
 
-    # dynamic trailing ladder from the CURRENT % change
     step = int(gain // LADDER_STEP) * LADDER_STEP
     if step >= LADDER_STEP and step > t["step"]:
         new_stop = t["entry"] * (1 + (step - LADDER_STEP) / 100) if side == "long" \
@@ -188,7 +193,7 @@ def manage_one(cfg, sym, t):
                                               t["live"]["sl_id"], rules,
                                               t["live"]["qty_s"])
                 if applied is None:
-                    return True          # -2021: keep old stop, retry next poll
+                    return True
                 t["live"]["sl_id"] = new_id
                 t["stop"] = applied
             else:
@@ -208,7 +213,7 @@ def manage_one(cfg, sym, t):
 # =====================================================================
 def screen(cfg, sym):
     side = cfg["side"]
-    k15 = cm.klines(sym, "15m", 120)
+    k15 = cm.klines(sym, "15m", 80)
     if not k15:
         return None
     sig = entry_signal(k15, side)
@@ -217,17 +222,24 @@ def screen(cfg, sym):
     bt, lvl, close = sig
     if f"{sym}|{bt}" in cfg["alerted"]:
         return None
-    swings = swings_1h(cm.klines(sym, "1h", 100) or [], side)
+
+    # fetch 1h and 5m concurrently — saves ~0.5s per surviving candidate
+    try:
+        f_k1h = _SUB.submit(cm.klines, sym, "1h", 60)
+        f_k5 = _SUB.submit(cm.klines, sym, "5m", 100)
+        k1h = f_k1h.result(timeout=10) or []
+        k5 = f_k5.result(timeout=10) or []
+    except Exception:
+        return None
+
+    swings = swings_1h(k1h, side)
     if not swings:
         return None
     if (close <= max(swings)) if side == "long" else (close >= min(swings)):
         return None
-    k5 = cm.klines(sym, "5m", 150)
     if not k5 or not momentum_ok(k5, side, cfg["rsi_lo"], cfg["rsi_hi"]):
         return None
-    # structural stop gate: breakout level must be within 3%
-    struct = abs(close - lvl) / close
-    if struct > MAX_LOSS_PCT:
+    if abs(close - lvl) / close > MAX_LOSS_PCT:
         return None
     return bt, lvl, close, swings
 
@@ -336,7 +348,6 @@ def run(cfg):
     cfg["history"] = state.get("history", [])
     cfg["updated"] = state.get("updated")
 
-    # migrate
     for t in cfg["active"].values():
         t.setdefault("step", 0)
         t.setdefault("side", cfg["side"])
@@ -377,12 +388,16 @@ def run(cfg):
             save()
             next_manage = now + MANAGE_INTERVAL
 
+        t0 = time.time()
         try:
             scan_once(cfg)
         except Exception as e:
             print("scan error:", e, flush=True)
             cfg["tg"].send(f"{cfg['label']} scan error: {e}")
         save()
+        scan_dur = time.time() - t0
+        if scan_dur > 20:
+            print(f"scan took {scan_dur:.1f}s", flush=True)
         time.sleep(POLL_SECONDS)
 
     save()
