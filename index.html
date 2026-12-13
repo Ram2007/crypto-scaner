@@ -228,4 +228,14 @@ function exportHist(){
   const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a'),d=new Date().toISOString().slice(0,10);
   a.href=URL.createObjectURL(blob);a.download='trade-history-'+d+'.csv';
-  document.body.appendChild(a);a.click();a.r
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+async function refresh(){
+  $('upd').textContent='Loading…';
+  try{await loadState();await loadPrices();}catch(e){$('upd').textContent='Cannot load state files';}
+  render();
+}
+refresh();
+setInterval(refresh,60000);
+</script>
+</body></html>
