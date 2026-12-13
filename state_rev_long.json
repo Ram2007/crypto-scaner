@@ -1,1 +1,1 @@
-{"active": {}, "alerted": [], "history": [], "updated": null, "last_run": 1797149293950, "funnel": {"run": 1797149293950, "total": 525, "movers": 1, "btc": "ok"}}
+{"active": {}, "alerted": ["EDENUSDT|1797168600000"], "history": [], "updated": null, "last_run": 1797150660546, "funnel": {"run": 1797150660546, "total": 525, "movers": 3, "btc": "ok", "failed": 1}}
