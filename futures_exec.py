@@ -1,11 +1,7 @@
-"""Binance USDS-M Futures order execution for the scanners.
+"""Binance USDS-M Futures execution only (testnet by default).
 
-Testnet by default. Needs BINANCE_API_KEY and BINANCE_API_SECRET
-(trade permission only, never withdrawal).
-Real money needs BOTH BINANCE_ENV=live and CONFIRM_LIVE=YES.
-
-Stops and targets are exchange-side conditional ("algo") orders, so the position
-stays protected between scanner runs.
+Market data lives in common.py (spot). This module touches fapi only for signed
+calls: margin type, leverage, market orders, algo stops, position and fill queries.
 """
 import hashlib
 import hmac
@@ -23,11 +19,12 @@ BASE = {"testnet": "https://testnet.binancefuture.com",
         "live": "https://fapi.binance.com"}[ENV]
 KEY = os.environ.get("BINANCE_API_KEY", "").strip()
 SECRET = os.environ.get("BINANCE_API_SECRET", "").strip()
-LEVERAGE = 1               # 1x, isolated margin
+LEVERAGE = int(os.environ.get("LEVERAGE", "20"))
+MMR = 0.004                     # maintenance margin rate at 20x (approx)
 
 
 class Skip(Exception):
-    """Order not placed for a normal reason (no futures market, too small, ...)."""
+    pass
 
 
 class ApiError(Exception):
@@ -41,30 +38,34 @@ def configured():
 
 
 # ---------------------------------------------------------------- http
+def _req(method, path, params=None, signed=True, retries=0):
+    attempt = 0
+    while True:
+        p = dict(params or {})
+        if signed:
+            p["timestamp"] = int(time.time() * 1000)
+            p["recvWindow"] = 10000
+            qs = urlencode(p)
+            qs += "&signature=" + hmac.new(
+                SECRET.encode(), qs.encode(), hashlib.sha256).hexdigest()
+        else:
+            qs = urlencode(p)
+        r = requests.request(method, f"{BASE}{path}?{qs}",
+                             headers={"X-MBX-APIKEY": KEY}, timeout=25)
+        try:
+            data = r.json()
+        except ValueError:
+            data = {"msg": r.text[:200]}
+        code = data.get("code") if isinstance(data, dict) else None
+        transient = r.status_code in (429, 500, 502, 503, 504)
+        if (r.status_code >= 400 or (isinstance(code, int) and code < 0)):
+            if transient and attempt < retries:
+                attempt += 1
+                time.sleep(0.5 * attempt)
+                continue
+            raise ApiError(f"{path} -> {data}", code)
+        return data
 
-def _req(method, path, params=None, signed=True):
-    p = dict(params or {})
-    if signed:
-        p["timestamp"] = int(time.time() * 1000)
-        p["recvWindow"] = 10000
-        qs = urlencode(p)
-        qs += "&signature=" + hmac.new(
-            SECRET.encode(), qs.encode(), hashlib.sha256).hexdigest()
-    else:
-        qs = urlencode(p)
-    r = requests.request(method, f"{BASE}{path}?{qs}",
-                         headers={"X-MBX-APIKEY": KEY}, timeout=20)
-    try:
-        data = r.json()
-    except ValueError:
-        data = {"msg": r.text[:200]}
-    code = data.get("code") if isinstance(data, dict) else None
-    if r.status_code >= 400 or (isinstance(code, int) and code < 0):
-        raise ApiError(f"{path} -> {data}", code)
-    return data
-
-
-# ---------------------------------------------------------------- rounding
 
 def _floor(x, step):
     d, s = Decimal(str(x)), Decimal(str(step))
@@ -80,8 +81,7 @@ def _fmt(d):
     return format(Decimal(d).normalize(), "f")
 
 
-# ---------------------------------------------------------------- symbol rules
-
+# ---------------------------------------------------------------- rules
 _INFO = None
 
 
@@ -92,22 +92,40 @@ def _rules(sym):
         _INFO = {s["symbol"]: s for s in data["symbols"]}
     s = _INFO.get(sym)
     if (not s or s.get("status") != "TRADING"
-            or s.get("contractType") != "PERPETUAL" or s.get("quoteAsset") != "USDT"):
+            or s.get("contractType") != "PERPETUAL"
+            or s.get("quoteAsset") != "USDT"):
         return None
     f = {x["filterType"]: x for x in s["filters"]}
     lot = f.get("MARKET_LOT_SIZE") or f["LOT_SIZE"]
-    return {"step": lot["stepSize"], "min_qty": lot["minQty"],
+    step = lot["stepSize"]
+    if Decimal(step) <= 0:
+        return None
+    return {"step": step, "min_qty": lot["minQty"],
             "tick": f["PRICE_FILTER"]["tickSize"],
             "min_notional": f.get("MIN_NOTIONAL", {}).get("notional", "5")}
 
 
-# ---------------------------------------------------------------- account helpers
-
+# ---------------------------------------------------------------- account
 def account_summary():
-    rows = _req("GET", "/fapi/v3/balance")
+    try:
+        rows = _req("GET", "/fapi/v3/balance")
+    except ApiError:
+        rows = _req("GET", "/fapi/v2/balance")
     usdt = next((r for r in rows if r.get("asset") == "USDT"), {})
     return (f"{ENV}: USDT balance {usdt.get('balance', '?')}, "
             f"available {usdt.get('availableBalance', '?')}")
+
+
+def available_usdt():
+    try:
+        rows = _req("GET", "/fapi/v3/balance")
+    except ApiError:
+        rows = _req("GET", "/fapi/v2/balance")
+    usdt = next((r for r in rows if r.get("asset") == "USDT"), {})
+    try:
+        return float(usdt.get("availableBalance", 0))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _guard():
@@ -119,39 +137,39 @@ def _guard():
         raise Skip("account is in Hedge Mode; switch it to One-way Mode")
 
 
-def _position_amt(sym):
-    rows = _req("GET", "/fapi/v3/positionRisk", {"symbol": sym})
+def position_amt(sym):
+    try:
+        rows = _req("GET", "/fapi/v3/positionRisk", {"symbol": sym})
+    except ApiError:
+        rows = _req("GET", "/fapi/v2/positionRisk", {"symbol": sym})
     if isinstance(rows, dict):
         rows = [rows]
     return sum(float(r.get("positionAmt", 0)) for r in rows or [])
 
 
 def position_open(sym, confirm=False):
-    """True if a position exists. confirm=True re-checks after 1s before saying no."""
-    if abs(_position_amt(sym)) > 0:
+    if abs(position_amt(sym)) > 0:
         return True
     if confirm:
         time.sleep(1)
-        return abs(_position_amt(sym)) > 0
+        return abs(position_amt(sym)) > 0
     return False
 
 
 def cancel_all(sym):
-    """Cancel leftover stop/target orders on this symbol."""
     try:
         _req("DELETE", "/fapi/v1/algoOpenOrders", {"symbol": sym})
     except ApiError:
         pass
 
 
-# ---------------------------------------------------------------- orders
-
+# ---------------------------------------------------------------- stops
 def _algo(sym, close_side, typ, trigger, qty, rules):
-    """Reduce-only conditional market order (stop or target)."""
     r = _req("POST", "/fapi/v1/algoOrder", {
         "algoType": "CONDITIONAL", "symbol": sym, "side": close_side,
         "type": typ, "triggerPrice": _fmt(_near(trigger, rules["tick"])),
-        "quantity": _fmt(qty), "reduceOnly": "true", "workingType": "MARK_PRICE"})
+        "quantity": _fmt(qty), "reduceOnly": "true",
+        "workingType": "MARK_PRICE", "priceProtect": "true"})
     return r["algoId"]
 
 
@@ -159,100 +177,118 @@ def _close_side(side):
     return "SELL" if side == "long" else "BUY"
 
 
-def open_trade(sym, side, usd, loss_pct, tp_pct):
-    """Market entry, then an exchange-side stop and target. Never leaves a naked position:
-    if the stop cannot be placed the position is closed again.
-    side is 'long' or 'short'."""
-    _guard()
-    rules = _rules(sym)
-    if rules is None:
-        raise Skip(f"{sym} has no USDT perpetual futures market")
-    if abs(_position_amt(sym)) > 0:
-        raise Skip("a position is already open on this symbol")
-    try:
-        _req("POST", "/fapi/v1/marginType", {"symbol": sym, "marginType": "ISOLATED"})
-    except ApiError as e:
-        if e.code != -4046:                     # -4046 = already isolated
-            raise
-    _req("POST", "/fapi/v1/leverage", {"symbol": sym, "leverage": LEVERAGE})
-
-    px = float(_req("GET", "/fapi/v1/ticker/price", {"symbol": sym},
-                    signed=False)["price"])
-    qty = _floor(usd / px, rules["step"])
-    if qty < Decimal(rules["min_qty"]) or qty * Decimal(str(px)) < Decimal(rules["min_notional"]):
-        raise Skip(f"{usd} USD is below the minimum order size for {sym}")
-
-    t0 = int(time.time() * 1000) - 2000
-    entry_side = "BUY" if side == "long" else "SELL"
-    o = _req("POST", "/fapi/v1/order", {
-        "symbol": sym, "side": entry_side, "type": "MARKET",
-        "quantity": _fmt(qty), "newOrderRespType": "RESULT"})
-    q = {}
-    for _ in range(5):
-        q = _req("GET", "/fapi/v1/order", {"symbol": sym, "orderId": o["orderId"]})
-        if q.get("status") == "FILLED":
-            break
-        time.sleep(0.5)
-    filled = Decimal(str(q.get("executedQty", "0")))
-    entry = float(q.get("avgPrice", 0))
-    if filled <= 0 or entry <= 0:
-        raise ApiError(f"entry order {o['orderId']} not filled: {q}")
-
+def liquidation(entry, side, lev=None):
+    lv = lev or LEVERAGE
     if side == "long":
-        stop, tp = entry * (1 - loss_pct), entry * (1 + tp_pct)
-    else:
-        stop, tp = entry * (1 + loss_pct), entry * (1 - tp_pct)
+        return entry * (1 - 1 / lv + MMR)
+    return entry * (1 + 1 / lv - MMR)
+
+
+def set_stop(sym, side, stop_px, old_id, rules, qty=None, min_gap=0.004):
+    """Place the new stop first, then cancel the old one.
+
+    The trigger is clamped to `min_gap` away from the reference price so a stale
+    bot state can never produce -2021 ("order would immediately trigger").
+    Returns (new_id, applied_price) or (old_id, None) if it must be retried.
+    """
     cs = _close_side(side)
     try:
-        sl_id = _algo(sym, cs, "STOP_MARKET", stop, filled, rules)
-    except Exception as e:                      # never leave an unprotected position
-        _market_close(sym, cs)
-        raise Skip(f"stop order failed, position closed again: {e}")
-    try:
-        tp_id = _algo(sym, cs, "TAKE_PROFIT_MARKET", tp, filled, rules)
-    except Exception:
-        tp_id = None                            # the scanner still watches the target
-    return {"entry": entry, "qty": float(filled), "qty_s": _fmt(filled),
-            "stop": stop, "tp": tp, "sl_id": sl_id, "tp_id": tp_id, "t0": t0}
-
-
-def _market_close(sym, close_side):
-    amt = abs(_position_amt(sym))
-    if amt > 0:
-        _req("POST", "/fapi/v1/order", {
-            "symbol": sym, "side": close_side, "type": "MARKET",
-            "quantity": _fmt(Decimal(str(amt))), "reduceOnly": "true"})
-
-
-def close_position(sym, side):
-    """Market-close what is left of the position, then remove the leftover orders."""
-    _market_close(sym, _close_side(side))
-    cancel_all(sym)
-
-
-def move_stop(sym, side, qty_s, new_stop, old_id):
-    """Place the new stop first, then cancel the old one (never unprotected).
-    Returns the new algo id, or None if price is already through the new stop
-    (in that case the position is closed at market)."""
-    rules = _rules(sym)
-    cs = _close_side(side)
-    try:
-        new_id = _algo(sym, cs, "STOP_MARKET", new_stop, Decimal(qty_s), rules)
+        new_id = _algo(sym, cs, "STOP_MARKET", stop_px, qty, rules)
     except ApiError as e:
-        if e.code == -2021:                     # order would immediately trigger
-            close_position(sym, side)
-            return None
+        if e.code == -2021:
+            return old_id, None          # keep protection, do not close the position
         raise
     if old_id:
         try:
             _req("DELETE", "/fapi/v1/algoOrder", {"algoId": old_id})
         except ApiError:
             pass
-    return new_id
+    return new_id, stop_px
+
+
+def safe_trigger(stop_px, ref_px, side, min_gap=0.004):
+    if ref_px is None:
+        return stop_px
+    if side == "long":
+        return min(stop_px, ref_px * (1 - min_gap))
+    return max(stop_px, ref_px * (1 + min_gap))
+
+
+# ---------------------------------------------------------------- orders
+def open_trade(sym, side, notional_usd, stop_pct, ref_price):
+    """Market entry + one exchange-side stop. No target."""
+    _guard()
+    rules = _rules(sym)
+    if rules is None:
+        raise Skip(f"{sym} has no USDT perpetual futures market")
+    if abs(position_amt(sym)) > 0:
+        raise Skip("a position is already open on this symbol")
+
+    margin = notional_usd / LEVERAGE
+    if available_usdt() < margin + 1:
+        raise Skip(f"insufficient margin: need ~{margin:.2f} USDT")
+
+    try:
+        _req("POST", "/fapi/v1/marginType", {"symbol": sym, "marginType": "ISOLATED"})
+    except ApiError as e:
+        if e.code != -4046:
+            raise
+    _req("POST", "/fapi/v1/leverage", {"symbol": sym, "leverage": LEVERAGE})
+
+    px = float(ref_price)
+    qty = _floor(notional_usd / px, rules["step"])
+    if qty < Decimal(rules["min_qty"]) or qty * Decimal(str(px)) < Decimal(rules["min_notional"]):
+        raise Skip(f"{notional_usd} USD below minimum order size for {sym}")
+
+    t0 = int(time.time() * 1000) - 2000
+    entry_side = "BUY" if side == "long" else "SELL"
+    o = _req("POST", "/fapi/v1/order", {
+        "symbol": sym, "side": entry_side, "type": "MARKET",
+        "quantity": _fmt(qty), "newOrderRespType": "RESULT"})
+
+    q = {}
+    for _ in range(8):
+        q = _req("GET", "/fapi/v1/order", {"symbol": sym, "orderId": o["orderId"]})
+        if q.get("status") == "FILLED":
+            break
+        time.sleep(0.4)
+    filled = Decimal(str(q.get("executedQty", "0")))
+    entry = float(q.get("avgPrice", 0) or 0)
+    if filled <= 0 or entry <= 0:
+        if filled > 0:
+            market_close(sym, side, filled)
+        raise ApiError(f"entry {o['orderId']} not filled: {q}")
+
+    stop = entry * (1 - stop_pct) if side == "long" else entry * (1 + stop_pct)
+    cs = _close_side(side)
+    try:
+        sl_id = _algo(sym, cs, "STOP_MARKET", stop, filled, rules)
+    except Exception as e:
+        market_close(sym, cs, filled)
+        raise Skip(f"stop order failed, position closed again: {e}")
+
+    liq = liquidation(entry, side)
+    beyond = (stop <= liq) if side == "long" else (stop >= liq)
+    return {"entry": entry, "qty": float(filled), "qty_s": _fmt(filled),
+            "stop": stop, "sl_id": sl_id, "t0": t0,
+            "lev": LEVERAGE, "liq": liq, "stop_beyond_liq": beyond}
+
+
+def market_close(sym, side, qty=None):
+    """Close `qty` (or the whole position if qty is None)."""
+    amt = float(qty) if qty is not None else abs(position_amt(sym))
+    if amt > 0:
+        _req("POST", "/fapi/v1/order", {
+            "symbol": sym, "side": side, "type": "MARKET",
+            "quantity": _fmt(Decimal(str(amt))), "reduceOnly": "true"})
+
+
+def close_position(sym, side):
+    market_close(sym, _close_side(side))
+    cancel_all(sym)
 
 
 def realized_exit(sym, side, since_ms):
-    """(average exit price, net PnL after fees) of the trade, from the fills."""
     since = max(int(since_ms), int(time.time() * 1000) - int(6.9 * 86400 * 1000))
     trades = _req("GET", "/fapi/v1/userTrades",
                   {"symbol": sym, "startTime": since, "limit": 1000})
