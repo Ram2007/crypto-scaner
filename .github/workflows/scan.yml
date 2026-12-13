@@ -7,7 +7,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write          # ← required for the persist step to git push
+  contents: write
 
 jobs:
   run-scanners:
@@ -29,6 +29,28 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Migrate old state filenames (one-time, idempotent)
+        run: |
+          if [ -f state.json ] && [ ! -f state_gainers_gh.json ]; then
+            mv state.json state_gainers_gh.json
+            echo "renamed state.json -> state_gainers_gh.json"
+          fi
+          if [ -f state_short.json ] && [ ! -f state_gainers_short.json ]; then
+            mv state_short.json state_gainers_short.json
+            echo "renamed state_short.json -> state_gainers_short.json"
+          fi
+
+      - name: Prewarm market-data cache
+        run: |
+          python - <<'PY'
+          import common as cm
+          print("prewarm: base host   ", cm.BASE)
+          print("prewarm: spot symbols", len(cm.spot_symbols()))
+          print("prewarm: 24h tickers ", len(cm.tickers24()))
+          print("prewarm: BTC 1h      ", len(cm.klines("BTCUSDT", "1h", 8)))
+          print("prewarm done")
+          PY
+
       - name: Run all four scanners in parallel
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -39,6 +61,9 @@ jobs:
           TRADING: "1"
           LEVERAGE: "20"
           RUN_HOURS: "5.5"
+          POLL_SECONDS: "2"
+          MANAGE_INTERVAL: "10"
+          WORKERS: "16"
         run: |
           python gainers_gh.py &
           python gainers_short.py &
