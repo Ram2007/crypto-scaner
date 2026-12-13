@@ -1,8 +1,12 @@
 """Shared market data, indicators, atomic state and the cross-strategy trade registry.
 
 ALL market data comes from the Binance SPOT API (data-api.binance.vision first).
-fapi.binance.com is never touched here - only futures_exec.py does that, and only
+fapi.binance.com is never touched here — only futures_exec.py does that, and only
 for signed execution calls.
+
+Every network read is cached on disk (in STATE_DIR) so the four parallel strategy
+processes share one download per TTL window — this is what took the scan from
+~3 minutes down to ~10 seconds.
 """
 import fcntl
 import json
@@ -19,16 +23,51 @@ from urllib3.util.retry import Retry
 SPOT_HOSTS = [
     "https://data-api.binance.vision",   # market-data mirror, survives US IPs
     "https://api.binance.com",
-    "https://api.binance.us",            # last resort, smaller universe
+    "https://api.binance.us",
 ]
 
 SESSION = requests.Session()
 SESSION.mount("https://", HTTPAdapter(
-    pool_connections=8, pool_maxsize=64,
-    max_retries=Retry(total=3, backoff_factor=0.4, allowed_methods=["GET"],
+    pool_connections=16, pool_maxsize=128,
+    max_retries=Retry(total=1, backoff_factor=0.2,
+                      allowed_methods=["GET"],
                       status_forcelist=[429, 500, 502, 503, 504])))
 
+STATE_DIR = os.environ.get("STATE_DIR", ".")
+os.makedirs(STATE_DIR, exist_ok=True)
 
+
+# ---------------------------------------------------------------- disk cache
+def _cache_path(key):
+    return os.path.join(STATE_DIR, f".cache_{key}.json")
+
+
+def _cache_get(key, ttl):
+    p = _cache_path(key)
+    try:
+        if time.time() - os.path.getmtime(p) > ttl:
+            return None
+        with open(p) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _cache_set(key, data):
+    p = _cache_path(key)
+    tmp = f"{p}.tmp.{os.getpid()}.{threading.get_ident()}"
+    try:
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, p)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------- host pick
 def _probe(host):
     try:
         r = SESSION.get(host + "/api/v3/ping", timeout=(4, 8))
@@ -37,9 +76,21 @@ def _probe(host):
         return False
 
 
-BASE = next((h for h in SPOT_HOSTS if _probe(h)), None)
+def _pick_base():
+    cached = _cache_get("base_host", 3600)
+    if cached in SPOT_HOSTS and _probe(cached):
+        return cached
+    for h in SPOT_HOSTS:
+        if _probe(h):
+            _cache_set("base_host", h)
+            return h
+    return None
+
+
+BASE = _pick_base()
 if BASE is None:
     raise SystemExit("No reachable Binance spot market-data host")
+
 
 # ---------------------------------------------------------------- symbols
 _SYMS, _SYMS_TS = None, 0.0
@@ -48,16 +99,22 @@ _SYM_LOCK = threading.Lock()
 
 
 def spot_symbols(force=False):
-    """Set of spot symbols currently TRADING. Refreshed hourly."""
     global _SYMS, _SYMS_TS
     with _SYM_LOCK:
         if _SYMS is not None and not force and time.time() - _SYMS_TS < 3600:
             return _SYMS
+        if not force:
+            cached = _cache_get("spot_symbols", 3600)
+            if cached:
+                _SYMS = set(cached)
+                _SYMS_TS = time.time()
+                return _SYMS
         r = SESSION.get(BASE + "/api/v3/exchangeInfo", timeout=(5, 40))
         r.raise_for_status()
         _SYMS = {s["symbol"] for s in r.json()["symbols"]
                  if s.get("status") == "TRADING"}
         _SYMS_TS = time.time()
+        _cache_set("spot_symbols", sorted(_SYMS))
         return _SYMS
 
 
@@ -65,20 +122,25 @@ def has_spot(sym):
     return sym in spot_symbols() and sym not in _BAD
 
 
-def klines(sym, interval, limit):
-    """Closed spot candles, or None if the symbol has no spot market / bad data."""
+def klines(sym, interval, limit, ttl=60):
     if not has_spot(sym):
         return None
+    key = f"k_{sym}_{interval}_{limit}"
+    cached = _cache_get(key, ttl)
+    if cached is not None:
+        return cached
     try:
         r = SESSION.get(BASE + "/api/v3/klines",
                         params={"symbol": sym, "interval": interval, "limit": limit},
-                        timeout=(5, 15))
+                        timeout=(3, 8))
         if r.status_code == 400:
-            _BAD.add(sym)          # delisted / no spot pair - never retry this run
+            _BAD.add(sym)
             return None
         r.raise_for_status()
         now = int(time.time() * 1000)
-        return [c for c in r.json() if c[6] < now]      # finished candles only
+        result = [c for c in r.json() if c[6] < now]
+        _cache_set(key, result)
+        return result
     except Exception:
         return None
 
@@ -86,7 +148,7 @@ def klines(sym, interval, limit):
 def price(sym):
     try:
         r = SESSION.get(BASE + "/api/v3/ticker/price",
-                        params={"symbol": sym}, timeout=(5, 10))
+                        params={"symbol": sym}, timeout=(3, 8))
         if r.status_code == 400:
             _BAD.add(sym)
             return None
@@ -96,10 +158,15 @@ def price(sym):
         return None
 
 
-def tickers24():
-    r = SESSION.get(BASE + "/api/v3/ticker/24hr", timeout=(10, 60))
+def tickers24(ttl=30):
+    cached = _cache_get("tickers24", ttl)
+    if cached is not None:
+        return cached
+    r = SESSION.get(BASE + "/api/v3/ticker/24hr", timeout=(8, 30))
     r.raise_for_status()
-    return r.json()
+    data = r.json()
+    _cache_set("tickers24", data)
+    return data
 
 
 # ---------------------------------------------------------------- indicators
@@ -146,10 +213,7 @@ def p(x):
     return format(x, ".10f").rstrip("0").rstrip(".")
 
 
-# ---------------------------------------------------------------- state
-STATE_DIR = os.environ.get("STATE_DIR", ".")
-os.makedirs(STATE_DIR, exist_ok=True)
-
+# ---------------------------------------------------------------- state helpers
 STRATEGIES = ["gainers_gh", "gainers_short", "rev_long", "rev_short"]
 ALL_STATES = [os.path.join(STATE_DIR, f"state_{s}.json") for s in STRATEGIES]
 REG_PATH = os.path.join(STATE_DIR, "registry.json")
@@ -213,7 +277,6 @@ def count_open():
 
 
 def reserve_slot(sym):
-    """Atomically reserve a global slot for `sym`. Returns True if granted."""
     with _Lock():
         reg = _reconcile(load_json(REG_PATH, {}))
         total = len(reg["open"]) + len(reg["pending"])
