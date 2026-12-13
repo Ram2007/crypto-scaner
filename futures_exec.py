@@ -20,7 +20,7 @@ BASE = {"testnet": "https://testnet.binancefuture.com",
 KEY = os.environ.get("BINANCE_API_KEY", "").strip()
 SECRET = os.environ.get("BINANCE_API_SECRET", "").strip()
 LEVERAGE = int(os.environ.get("LEVERAGE", "20"))
-MMR = 0.004                     # maintenance margin rate at 20x (approx)
+MMR = 0.004
 
 
 class Skip(Exception):
@@ -61,7 +61,7 @@ def _req(method, path, params=None, signed=True, retries=0):
         if (r.status_code >= 400 or (isinstance(code, int) and code < 0)):
             if transient and attempt < retries:
                 attempt += 1
-                time.sleep(0.5 * attempt)
+                time.sleep(0.4 * attempt)
                 continue
             raise ApiError(f"{path} -> {data}", code)
         return data
@@ -128,13 +128,21 @@ def available_usdt():
         return 0.0
 
 
+_GUARD_OK = False
+
+
 def _guard():
+    """Cached: only the first call per process makes the two API requests."""
+    global _GUARD_OK
+    if _GUARD_OK:
+        return
     if not configured():
         raise Skip("BINANCE_API_KEY / BINANCE_API_SECRET not set")
     if ENV == "live" and os.environ.get("CONFIRM_LIVE") != "YES":
         raise Skip("live trading needs CONFIRM_LIVE=YES")
     if _req("GET", "/fapi/v1/positionSide/dual").get("dualSidePosition"):
         raise Skip("account is in Hedge Mode; switch it to One-way Mode")
+    _GUARD_OK = True
 
 
 def position_amt(sym):
@@ -185,18 +193,12 @@ def liquidation(entry, side, lev=None):
 
 
 def set_stop(sym, side, stop_px, old_id, rules, qty=None, min_gap=0.004):
-    """Place the new stop first, then cancel the old one.
-
-    The trigger is clamped to `min_gap` away from the reference price so a stale
-    bot state can never produce -2021 ("order would immediately trigger").
-    Returns (new_id, applied_price) or (old_id, None) if it must be retried.
-    """
     cs = _close_side(side)
     try:
         new_id = _algo(sym, cs, "STOP_MARKET", stop_px, qty, rules)
     except ApiError as e:
         if e.code == -2021:
-            return old_id, None          # keep protection, do not close the position
+            return old_id, None
         raise
     if old_id:
         try:
@@ -216,7 +218,6 @@ def safe_trigger(stop_px, ref_px, side, min_gap=0.004):
 
 # ---------------------------------------------------------------- orders
 def open_trade(sym, side, notional_usd, stop_pct, ref_price):
-    """Market entry + one exchange-side stop. No target."""
     _guard()
     rules = _rules(sym)
     if rules is None:
@@ -247,11 +248,11 @@ def open_trade(sym, side, notional_usd, stop_pct, ref_price):
         "quantity": _fmt(qty), "newOrderRespType": "RESULT"})
 
     q = {}
-    for _ in range(8):
+    for i in range(10):
         q = _req("GET", "/fapi/v1/order", {"symbol": sym, "orderId": o["orderId"]})
         if q.get("status") == "FILLED":
             break
-        time.sleep(0.4)
+        time.sleep(0.2 if i < 5 else 0.5)
     filled = Decimal(str(q.get("executedQty", "0")))
     entry = float(q.get("avgPrice", 0) or 0)
     if filled <= 0 or entry <= 0:
@@ -275,7 +276,6 @@ def open_trade(sym, side, notional_usd, stop_pct, ref_price):
 
 
 def market_close(sym, side, qty=None):
-    """Close `qty` (or the whole position if qty is None)."""
     amt = float(qty) if qty is not None else abs(position_amt(sym))
     if amt > 0:
         _req("POST", "/fapi/v1/order", {
