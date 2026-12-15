@@ -101,6 +101,7 @@ jobs:
         run: |
           mkdir -p site
           cp index.html site/
+          cp manifest.json icon-512.png site/
           cp state.json state_short.json site/ 2>/dev/null || true
           touch site/.nojekyll
 
