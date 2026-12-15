@@ -51,10 +51,10 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <button style="margin-top:8px;padding:4px 8px" onclick="resetCols()">Reset colours</button>
 </div>
 <div class="s" id="upd">Loading…</div>
-<div class="c" style="margin-top:10px"><div class="row" style="align-items:center"><div class="s">Portfolio value (start $2,000)</div><button id="hv" onclick="togHide()" aria-label="Hide or show values" style="padding:2px 6px;background:none;border:none;color:var(--mu)"></button></div><div class="big" id="pv">–</div><div class="s" id="pvx"></div></div>
-<div style="margin-top:8px"><div class="c" style="margin:0 0 8px"><div class="row" style="align-items:baseline;white-space:nowrap;overflow-x:auto;gap:8px"><span><span class="s">Realized long</span> <b id="rl" class="big" style="font-size:14px">–</b></span><span><span class="s">short</span> <b id="rs" class="big" style="font-size:14px">–</b></span></div></div><div class="c" style="margin:0 0 8px"><div class="row" style="align-items:baseline;white-space:nowrap;overflow-x:auto;gap:8px"><span><span class="s">BTC 1h</span> <b id="b1" class="big" style="font-size:14px">–</b></span><span><span class="s">4h</span> <b id="b4" class="big" style="font-size:14px">–</b></span></div></div></div>
+<div class="c" style="margin-top:10px"><div class="row" style="align-items:center"><div class="s">Portfolio value (start $2,000)</div><button id="hv" onclick="togHide()" aria-label="Hide or show values" style="padding:2px 6px;background:none;border:none;color:var(--mu)"></button></div><div class="big" id="pv">–</div><div class="s" id="pvx"></div><div style="display:flex;justify-content:flex-end;margin-top:8px"><div class="c" style="margin:0;padding:8px 12px;display:flex;gap:8px;align-items:baseline"><span class="s">Open trades</span><b id="n" class="big" style="font-size:14px">0</b></div></div>
+</div>
+<div style="margin-top:8px"><div class="c" style="margin:0 0 8px"><div class="row" style="align-items:baseline;flex-wrap:wrap;gap:6px 14px"><span><span class="s">Realized long</span> <b id="rl" class="big" style="font-size:14px">–</b></span><span><span class="s">Realized short</span> <b id="rs" class="big" style="font-size:14px">–</b></span></div></div><div class="c" style="margin:0 0 8px"><div class="row" style="align-items:baseline;flex-wrap:wrap;gap:6px 14px"><span><span class="s">BTC 1 hour</span> <b id="b1" class="big" style="font-size:14px">–</b></span><span><span class="s">BTC 4 hour</span> <b id="b4" class="big" style="font-size:14px">–</b></span></div></div></div>
 <div class="grid">
-<div class="c"><div class="s">Open trades</div><div class="big" id="n">0</div></div>
 <div class="c"><div class="s">Unrealized P/L</div><div class="big" id="un">–</div></div>
 <div class="c"><div class="s">Win rate</div><div class="big" id="wr">–</div></div>
 </div>
@@ -170,9 +170,9 @@ function drawFunnel(){
   $('fun').innerHTML=`<table style="width:100%;border-collapse:collapse;font-size:14px">
     <tr class="s"><td></td><td colspan="2" style="text-align:center;border-bottom:1px solid var(--b)">Momentum</td></tr>
     <tr class="s"><td></td>${['Long','Short'].map(x=>`<td style="text-align:right;padding:2px 4px">${x}</td>`).join('')}</tr>
-    ${R('24h move and volume 1M+','movers')}
+    ${R('24h move','movers')}
     <tr><td style="padding:5px 0">BTC filter</td>${F.map(f=>`<td style="${td}">${btc(f)}</td>`).join('')}</tr>
-    ${R('15m fresh break (no retest, max 3% extended)','breakout')}
+    ${R('15m fresh break','breakout')}
     ${R('1h market structure','structure')}
     ${R('5m confirmation','m5')}
     </table>
