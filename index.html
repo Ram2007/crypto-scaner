@@ -167,12 +167,15 @@ function drawFunnel(){
   // bar width = share of the coins that passed the 24h move + volume filter
   const bar=(f,k)=>{const m=v(f,'movers'),x=v(f,k);return m&&x!==null?`<i style="display:block;height:3px;border-radius:2px;margin-top:3px;background:var(--g);opacity:.7;width:${Math.min(100,x/m*100)}%"></i>`:'';};
   const td='text-align:right;padding:5px 4px;min-width:46px';
+  // coins tested by each filter: 24h move = all coins; breakout = coins that passed 24h move;
+  // structure = breakouts minus those rejected as duplicates; 5m = coins that passed structure
+  const IN=(f,k)=>!f?null:k==='movers'?f.total:k==='breakout'?f.movers:k==='structure'?(f.breakout||0)-(f.dup||0):k==='m5'?f.structure:null;
   const R=(l,k)=>`<tr><td style="padding:5px 0">${l}</td>`+
-    F.map(f=>`<td style="${td}"><b>${n(v(f,k))}</b>${bar(f,k)}</td>`).join('')+'</tr>';
+    F.map(f=>{const x=IN(f,k);return `<td style="${td}"><b>${n(v(f,k))}</b>${x!=null?`<span class="s" style="font-size:11px"> / ${x}</span>`:''}${bar(f,k)}</td>`;}).join('')+'</tr>';
   const t=ms=>ms?ts(ms):'–';
   const notes=F.map((f,i)=>f&&(f.dup||f.failed||f.late)?['Mom long','Mom short'][i]+': '+[f.dup?f.dup+' already alerted':'',f.failed?f.failed+' order failed':'',f.late?f.late+' not checked (time limit)':'',f.retest?f.retest+' retest skipped':'',f.extended?f.extended+' over 3% extended':''].filter(Boolean).join(', '):'').filter(Boolean).join(' · ');
   $('fun').innerHTML=`<table style="width:100%;border-collapse:collapse;font-size:14px">
-    <tr class="s"><td></td><td colspan="2" style="text-align:center;border-bottom:1px solid var(--b)">Momentum</td></tr>
+    <tr class="s"><td>Passed / tested</td><td colspan="2" style="text-align:center;border-bottom:1px solid var(--b)">Momentum</td></tr>
     <tr class="s"><td></td>${['Long','Short'].map(x=>`<td style="text-align:right;padding:2px 4px">${x}</td>`).join('')}</tr>
     ${R('24h move','movers')}
     <tr><td style="padding:5px 0">BTC filter</td>${F.map(f=>`<td style="${td}">${btc(f)}</td>`).join('')}</tr>
