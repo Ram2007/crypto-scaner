@@ -12,7 +12,7 @@
 body{margin:0;background:var(--bg);color:var(--tx);font:15px system-ui,sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(16px,env(safe-area-inset-bottom))}
 h1{font-size:20px;margin:4px 0}h2{font-size:15px;color:var(--mu);margin:18px 0 8px}
 .top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
-:root[data-hide] #pv,:root[data-hide] #un,:root[data-hide] #re,:root[data-hide] .v{color:var(--tx)!important}
+:root[data-hide] #pv,:root[data-hide] #un,:root[data-hide] #re,:root[data-hide] #rl,:root[data-hide] #rs,:root[data-hide] .v{color:var(--tx)!important}
 button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-radius:8px;padding:8px 12px;font-size:14px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
 .c{background:var(--card);border:1px solid var(--b);border-radius:12px;padding:12px;margin-bottom:8px}
@@ -55,7 +55,7 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <div class="grid">
 <div class="c"><div class="s">Open trades</div><div class="big" id="n">0</div></div>
 <div class="c"><div class="s">Unrealized P/L</div><div class="big" id="un">–</div></div>
-<div class="c"><div class="s">Realized P/L</div><div class="big" id="re">–</div></div>
+<div class="c"><div class="s">Realized P/L</div><div class="row" style="margin-top:4px"><span class="s">Long</span><b id="rl" class="big" style="font-size:16px">–</b></div><div class="row" style="margin-top:4px"><span class="s">Short</span><b id="rs" class="big" style="font-size:16px">–</b></div></div>
 <div class="c"><div class="s">Win rate</div><div class="big" id="wr">–</div></div>
 </div>
 <div id="mkt">
@@ -196,8 +196,8 @@ function render(){
     <div class="row s"><span>Entry ${fp(t.entry)}</span><span>Qty ${+t.qty.toPrecision(5)}</span><span>Stop: ${stage}</span></div>
     <div class="s">${ts(t.opened)}</div></div>`;}).join(''):'<p class="mu">No open trades</p>';
   $('un').textContent=mk(A.length?sg(un)+' $':'–');$('un').className='big '+(A.length?cl(un):'');
-  const re=H.reduce((a,h)=>a+h.pnl,0),w=H.filter(h=>h.pnl>0).length;
-  $('re').textContent=mk(H.length?sg(re)+' $':'–');$('re').className='big '+(H.length?cl(re):'');
+  const w=H.filter(h=>h.pnl>0).length;
+  [['rl','long'],['rs','short']].forEach(([id,side])=>{const X=H.filter(h=>h.side===side),v=X.reduce((a,h)=>a+h.pnl,0);$(id).textContent=mk(X.length?sg(v)+' $':'–');$(id).className='big '+(X.length?cl(v):'');});
   $('wr').textContent=H.length?Math.round(w/H.length*100)+'% ('+H.length+')':'–';
   const HT=TAB!=='closed'?[]:SUB==='profit'?H.filter(h=>h.pnl>0):H.filter(h=>h.pnl<=0);
   $('subtabs').style.display=TAB==='closed'?'flex':'none';
@@ -225,16 +225,4 @@ function exportHist(){
   const head=['symbol','side','strategy','opened_utc','closed_utc','entry','exit','pct','pnl_usd','reason'];
   const lines=[head.join(',')].concat(rows.map(h=>[h.sym,h.side,h.strat,iso(h.opened),iso(h.closed),h.entry,h.exit,h.pct,h.pnl,h.msg].map(q).join(',')));
   const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
-  const a=document.createElement('a'),d=new Date().toISOString().slice(0,10);
-  a.href=URL.createObjectURL(blob);a.download='trade-history-'+d+'.csv';
-  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
-}
-async function refresh(){
-  $('upd').textContent='Loading…';
-  try{await loadState();await loadPrices();}catch(e){$('upd').textContent='Cannot load state files';}
-  render();
-}
-refresh();
-setInterval(refresh,60000);
-</script>
-</body></html>
+  const a=document.crea
