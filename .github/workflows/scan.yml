@@ -2,14 +2,17 @@ name: gainers strategy
 
 on:
   workflow_dispatch:
-  # The scanners are one-shot passes. Trigger them every 15 minutes (the 15m candle
-  # close) from your existing external scheduler, or uncomment the built-in schedule:
+  # One-shot pass. Trigger every 15 minutes (the 15m candle close) from your external
+  # scheduler, or uncomment the built-in schedule:
   # schedule:
   #   - cron: "1,16,31,46 * * * *"
 
+# contents: write  -> save state files   |  pages + id-token -> direct GitHub Pages deploy
 permissions:
   contents: write
-  actions: read                   # lets a scanner see whether a stop-manager run is alive
+  actions: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: scanner
@@ -23,8 +26,12 @@ env:
   SPOT_CACHE_TTL: "60"            # share ticker + candles between the 2 scanners (seconds)
   STOP_PASS_MIN_GAP: "60"         # only one stop-management pass per minute across scanners
   BINANCE_ENV: testnet            # testnet or live
-  LEVERAGE: "20"                  # 20x isolated; position size stays 200 USD notional (10 USD margin)
-  MAX_LEVERAGE: "20"              # same value (a symbol that rejects 20x steps down 10x, 5x...)
+  LEVERAGE: "20"                  # leverage starts at 20x
+  MAX_LEVERAGE: "20"
+  LEVERAGE_FALLBACK: "20,10,5,3,2,1"   # tried in this order if Binance rejects 20x for a symbol
+  MARGIN_USD: "10"                # margin is always 10 USD -> 200 USDT position at 20x
+  MAX_EXTENSION_PCT: "3"          # max % the entry close may sit beyond the breakout level
+  MAX_STOP_PCT: "5"               # skip the trade if the initial stop is more than 5% from entry
   STOP_2021_POLICY: clamp         # -2021 never market-closes: rest the tightest legal stop
   BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
   BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
@@ -36,6 +43,9 @@ jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,7 +60,8 @@ jobs:
       - name: Install dependencies
         run: pip install -q -r requirements.txt
 
-      - name: "Run the 2 scanners in parallel (no time limit, every coin is screened)"
+      # 1) ONE bot session: the long and short scanners run together, each with one stop-manager pass
+      - name: Run bot session
         run: |
           rc=0
           pids=""
@@ -63,7 +74,7 @@ jobs:
             pids="$pids $!"
           done
           for p in $pids; do wait $p; done
-          echo "All scanners finished in $(( $(date +%s) - start_all ))s"
+          echo "Bot session finished in $(( $(date +%s) - start_all ))s"
           for s in gainers_gh gainers_short; do
             cat "$RUNNER_TEMP/$s.time"
             c=$(cat "$RUNNER_TEMP/$s.rc")
@@ -74,7 +85,8 @@ jobs:
           done
           exit $rc
 
-      - name: Save state
+      # 2) Save state files
+      - name: Save state files
         if: always()
         run: |
           git config user.name "scanner-bot"
@@ -83,22 +95,26 @@ jobs:
           git add manager_state.json 2>/dev/null || true
           git diff --cached --quiet || (git commit -q -m "update state" && (git push -q || (git pull -q --rebase --autostash && git push -q)))
 
-      - name: Publish dashboard to gh-pages
+      # 3) Build the site folder (dashboard + the two state files it reads)
+      - name: Build site folder
         if: always()
         run: |
-          set -e
-          git fetch -q origin gh-pages 2>/dev/null || true
-          rm -rf "$RUNNER_TEMP/pages"
-          if git show-ref --verify --quiet refs/remotes/origin/gh-pages; then
-            git worktree add -q -B gh-pages "$RUNNER_TEMP/pages" origin/gh-pages
-          else
-            git worktree add -q --orphan -b gh-pages "$RUNNER_TEMP/pages"
-          fi
-          cp index.html state.json state_short.json "$RUNNER_TEMP/pages/"
-          touch "$RUNNER_TEMP/pages/.nojekyll"
-          cd "$RUNNER_TEMP/pages"
-          git config user.name "scanner-bot"
-          git config user.email "scanner-bot@users.noreply.github.com"
-          git add -A
-          git diff --cached --quiet || git commit -q -m "dashboard $(date -u +'%Y-%m-%d %H:%M UTC')"
-          git push -q origin HEAD:gh-pages
+          mkdir -p site
+          cp index.html site/
+          cp state.json state_short.json site/ 2>/dev/null || true
+          touch site/.nojekyll
+
+      # 4) Upload the Pages artifact (dashboard only)
+      - name: Upload Pages artifact
+        if: always()
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      # 5) Deploy directly through GitHub Pages (must finish within one minute)
+      - name: Deploy to GitHub Pages
+        id: deployment
+        if: always()
+        uses: actions/deploy-pages@v5
+        with:
+          timeout: 60000
