@@ -31,16 +31,19 @@ LIVE = os.environ.get("TRADING") == "1" and fx is not None
 REQUIRE_FUTURES = os.environ.get("REQUIRE_FUTURES_MARKET", "1") == "1"
 
 # ---------- coin filters (losers) ----------
-# MOMENTUM SHORT: 24h change from 0% down to -15%
-MIN_DROP = 0.0             # 24h drop, % (0% or more)
-MAX_DROP = 15.0            # down to -15% allowed (-15% <= change <= 0%)
+# MOMENTUM SHORT: no 24h price change filter (any 24h change is allowed)
+MIN_DROP = float("-inf")
+MAX_DROP = float("inf")
 # 24h quote volume must be 0.2% - 5% of BTCUSDT's own 24h quote volume
 VOL_MIN_PCT_BTC = 0.2
 VOL_MAX_PCT_BTC = 5.0
 
 # ---------- 15m entry ----------
-LOOKBACK_15M = 50          # 15m candles that define the breakdown low
-EXCLUDE_LAST_15M = 3       # the latest N closed candles are not part of that range
+LOOKBACK_15M = 50          # breakdown low = lowest low of the 50 candles BEFORE the breakdown candle (latest 3 included)
+BODY_OUT_MIN = 0.5         # at least 50% of the breakdown candle body must be below the breakdown level
+WICK_MAX = 0.25            # lower wick at most 25% of the breakdown candle's high-low range
+VOL_LOOKBACK = 20          # average volume of the previous 20 candles
+VOL_MULT = 1.5             # breakdown candle volume must be above 1.5x that average
 MAX_EXTENSION_PCT = float(os.environ.get("MAX_EXTENSION_PCT", "3.0"))   # entry close may be at most this % beyond the break level
 
 # ---------- 1h trend ----------
@@ -50,7 +53,8 @@ SWING_N = 2                # 1h swing low = lower than 2 bars on each side
 # ---------- 5m confirmation ----------
 EMA_FAST, EMA_SLOW = 12, 26   # trend EMAs (also the MACD 12/26 pair)
 OBV_EMA = 20                  # OBV must be on the right side of its 20-period EMA
-RSI_LO, RSI_HI = 22, 48    # RSI in bearish zone, but not oversold (mirror of 52-78)
+RSI_LO, RSI_HI = 30, 45    # RSI 30-45 and falling (mirror of long 55-70)
+ADX_MIN = 20               # ADX(14) above 20, with -DI above +DI
 
 # ---------- risk / exits ----------
 TP_PCT = 0.95              # final take profit, 95% below entry (a short cannot gain 100%)
@@ -111,7 +115,7 @@ def telegram(text):
 
 
 if os.environ.get("TEST") == "1":
-    msg = "Test OK: SHORT strategy bot is connected."
+    msg = "Test OK: strategy bot is connected."
     if fx and fx.configured():
         try:
             msg += "\nBinance Futures " + fx.account_summary()
@@ -239,26 +243,37 @@ def obv_series(k5):
 # =====================================================================
 
 def entry_signal(k15):
-    """15m: latest closed candle closes below the low of the previous 50 (a FRESH breakdown).
-    Returns (candle_time, breakdown_level, entry_close, stop=breakdown candle high), None when there is no breakdown,
-    or a short reason string when a breakdown is rejected:
-      "retest"  - an earlier candle already closed below the level (this is a retest, not the break)
-      "extended"- the close is more than MAX_EXTENSION_PCT below the level
+    """15m breakdown on the latest closed candle (i). All must hold:
+      - close below the lowest low of the 50 candles before it (the latest 3 are NOT skipped)
+      - at least 50% of the candle body is below the breakdown level
+      - lower wick at most 25% of the candle's high-low range
+      - volume above 1.5x the average volume of the 20 candles before it
+    Returns (candle_time, breakdown_level, entry_close, stop=breakdown candle HIGH), None when there is
+    no breakdown, or a reason string when a breakdown is rejected:
+      "candle"   - candle body, lower wick or volume is not good enough
+      "extended" - the close is more than MAX_EXTENSION_PCT below the level
     """
     i = len(k15) - 1
-    end = i - EXCLUDE_LAST_15M + 1          # exclusive: the latest 3 candles are skipped
-    if end - LOOKBACK_15M < 0:
+    if i < LOOKBACK_15M:
         return None
-    win = k15[end - LOOKBACK_15M:end]
-    lvl = min(float(c[3]) for c in win)
-    c = float(k15[i][4])
+    lvl = min(float(c[3]) for c in k15[i - LOOKBACK_15M:i])
+    o, h, l, c, v = (float(x) for x in (k15[i][1], k15[i][2], k15[i][3], k15[i][4], k15[i][5]))
     if c >= lvl:
         return None
-    if any(float(x[4]) < lvl for x in k15[end:i]):          # already broke down earlier: retest
-        return "retest"
-    if (lvl / c - 1) * 100 > MAX_EXTENSION_PCT:              # too far past the level
+    body = o - c
+    rng = h - l
+    if body <= 0 or rng <= 0:
+        return "candle"
+    if (min(o, lvl) - c) / body < BODY_OUT_MIN:          # part of the body below the level
+        return "candle"
+    if (c - l) / rng > WICK_MAX:                         # lower wick
+        return "candle"
+    vols = [float(x[5]) for x in k15[i - VOL_LOOKBACK:i]]
+    if v <= VOL_MULT * sum(vols) / len(vols):            # volume
+        return "candle"
+    if (lvl / c - 1) * 100 > MAX_EXTENSION_PCT:          # too far below the level
         return "extended"
-    return k15[i][0], lvl, c, float(k15[i][2])               # initial stop = breakout candle HIGH
+    return k15[i][0], lvl, c, h                          # initial stop = breakdown candle HIGH
 
 
 def new_breakout(sym, k15, sig):
@@ -280,19 +295,56 @@ def _swing_points(vals, high=True, n=SWING_N):
     return out
 
 
-def market_structure_ok(k1h):
-    """1h market structure only (no need to break the swing levels): bearish = the last two
-    confirmed swing highs are falling (lower high) AND the last two swing lows are falling
-    (lower low)."""
-    sh = _swing_points([float(c[2]) for c in k1h], True)
-    sl = _swing_points([float(c[3]) for c in k1h], False)
-    if len(sh) < SWING_COUNT or len(sl) < SWING_COUNT:
+def ema_1h_ok(k1h):
+    """1h trend (short): EMA 20 below EMA 50, close below EMA 20, EMA 20 falling."""
+    closes = [float(c[4]) for c in k1h]
+    e20, e50 = ema(closes, 20), ema(closes, 50)
+    if None in (e20[-1], e20[-2], e50[-1]):
         return False
-    return sh[-1] < sh[-2] and sl[-1] < sl[-2]
+    return e20[-1] < e50[-1] and closes[-1] < e20[-1] and e20[-1] < e20[-2]
+
+
+def adx_dmi(k, n=14):
+    """Wilder ADX(14) with +DI / -DI on the given candles. Returns (adx, +di, -di) or None."""
+    h = [float(c[2]) for c in k]
+    lo = [float(c[3]) for c in k]
+    cl = [float(c[4]) for c in k]
+    if len(k) < 3 * n:
+        return None
+    tr, pdm, mdm = [], [], []
+    for i in range(1, len(k)):
+        up, dn = h[i] - h[i - 1], lo[i - 1] - lo[i]
+        pdm.append(up if up > dn and up > 0 else 0.0)
+        mdm.append(dn if dn > up and dn > 0 else 0.0)
+        tr.append(max(h[i] - lo[i], abs(h[i] - cl[i - 1]), abs(lo[i] - cl[i - 1])))
+
+    def dirs(a, p_, m_):
+        pdi = 100 * p_ / a if a else 0.0
+        mdi = 100 * m_ / a if a else 0.0
+        s = pdi + mdi
+        return (100 * abs(pdi - mdi) / s if s else 0.0), pdi, mdi
+
+    atr, p_, m_ = sum(tr[:n]), sum(pdm[:n]), sum(mdm[:n])
+    dx, pdi, mdi = dirs(atr, p_, m_)
+    dxs = [dx]
+    for j in range(n, len(tr)):                          # Wilder smoothing
+        atr = atr - atr / n + tr[j]
+        p_ = p_ - p_ / n + pdm[j]
+        m_ = m_ - m_ / n + mdm[j]
+        dx, pdi, mdi = dirs(atr, p_, m_)
+        dxs.append(dx)
+    if len(dxs) < n:
+        return None
+    adx = sum(dxs[:n]) / n
+    for d in dxs[n:]:
+        adx = (adx * (n - 1) + d) / n
+    return adx, pdi, mdi
 
 
 def sell_5m(k5):
-    """5m state check: trend, momentum and volume all bearish right now."""
+    """5m confirmation (short), all true right now: EMA 12 below EMA 26 and close below EMA 26,
+    RSI 30-45 and falling, MACD below its signal, ADX above 20 with -DI above +DI,
+    OBV below its EMA 20."""
     closes = [float(c[4]) for c in k5]
     ef, es = ema(closes, EMA_FAST), ema(closes, EMA_SLOW)
     macd = [a - b for a, b in zip(ef, es) if a is not None and b is not None]
@@ -300,12 +352,15 @@ def sell_5m(k5):
     rs = rsi_series(closes)
     obv = obv_series(k5)
     obv_e = ema(obv, OBV_EMA)
+    dmi = adx_dmi(k5)
     if (len(rs) < 3 or None in (ef[-1], es[-1], rs[-1], rs[-2], obv_e[-1])
-            or not sig or sig[-1] is None):
+            or not sig or sig[-1] is None or dmi is None):
         return False
-    return (closes[-1] < es[-1] and ef[-1] < es[-1]
-            and RSI_LO < rs[-1] < RSI_HI and rs[-1] < rs[-2]
+    adx, pdi, mdi = dmi
+    return (ef[-1] < es[-1] and closes[-1] < es[-1]
+            and RSI_LO <= rs[-1] <= RSI_HI and rs[-1] < rs[-2]
             and macd[-1] < sig[-1]
+            and adx > ADX_MIN and mdi > pdi
             and obv[-1] < obv_e[-1])
 
 
@@ -557,7 +612,7 @@ def scan():
         try:
             k15 = closed_klines(sym, "15m", 120)           # Step 1: 15m breakout
             sig = entry_signal(k15)
-            if isinstance(sig, str):                       # breakdown rejected: retest / extended
+            if isinstance(sig, str):                       # breakdown rejected: candle quality or extended
                 bump(sig)
                 return None
             if not sig:
@@ -566,7 +621,7 @@ def scan():
             if not new_breakout(sym, k15, sig):
                 bump("dup")
                 return None
-            if not market_structure_ok(closed_klines(sym, "1h", 100)):   # Step 2: 1h market structure
+            if not ema_1h_ok(closed_klines(sym, "1h", 100)):   # Step 2: 1h trend (EMA 20 < EMA 50, EMA 20 falling)
                 return None
             bump("structure")
             if not sell_5m(closed_klines(sym, "5m", 150)):   # Step 3: 5m confirmation
@@ -628,7 +683,7 @@ def scan():
                     live = fx.open_trade(sym, "short", TRADE_USD, MAX_LOSS_PCT, TP_PCT,
                                        key=f"gainers_short|{key}", price_hint=close, stop_px=stop)
                     close, stop, tp, qty = live["entry"], live["stop"], live["tp"], live["qty"]
-                    note = (f"\nORDER PLACED [{fx.ENV}]: qty {live['qty_s']} at {p(close)}"
+                    note = (f"\nORDER PLACED: qty {live['qty_s']} at {p(close)}"
                             f" | stop order set on the exchange (no target)"
                             f"\nLeverage {live['lev']}x isolated | size {live['usd']:.0f} USD"
                             f" | margin {live['margin']:.2f} USD"
@@ -637,7 +692,7 @@ def scan():
                         note += ("\nWARNING: the stop is beyond the liquidation price at "
                                  f"{live['lev']}x - the position may be liquidated first")
                 except Exception as e:
-                    note = f"\nORDER NOT PLACED [{fx.ENV}]: {e}"
+                    note = f"\nORDER NOT PLACED\n{e}"
             active[sym] = {
                 "entry": close, "stop": stop, "level": lvl,
                 "tp_px": tp, "qty": qty, "ref_entry": ref_entry, "last": k15[-1][0],
@@ -651,7 +706,7 @@ def scan():
             touch()
             save()
             if note.startswith("\nORDER NOT PLACED"):
-                telegram(f"⚠️🟠 Gainers {sym} " + note.strip())
+                telegram(f"⚠️🟠 {sym}\n" + note.strip())
             else:
                 telegram(tg_msgs.entry("Gainers", sym, "short", close, stop, env=fx.ENV if LIVE else ""))
         except Exception as e:
@@ -666,7 +721,7 @@ except Exception as e:
     if isinstance(e, md.SpotUnavailable):
         DATA_FAIL.append(f"Spot unavailable: {e}")
     print("scan error:", type(e).__name__, e, flush=True)
-    telegram(f"🚨🔴 Short scanner error: {e}")
+    telegram(f"🚨🔴 Scanner error: {e}")
 save()
 print(f"done in {time.time() - RUN_START / 1000:.1f}s", flush=True)
 if DATA_FAIL:

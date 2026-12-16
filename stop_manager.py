@@ -561,7 +561,7 @@ def telegram(text):
         return
     try:
         r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                          data={"chat_id": chat, "text": ("[MANAGER] " + text)[:4000]},
+                          data={"chat_id": chat, "text": text[:4000]},
                           timeout=10)
         log.info("telegram %s", r.status_code)
     except Exception as e:                    # noqa: BLE001
