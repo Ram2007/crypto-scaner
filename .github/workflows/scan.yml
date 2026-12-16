@@ -42,16 +42,13 @@ env:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 20          # was 5: a full scan + stop pass can run longer than that
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -106,17 +103,30 @@ jobs:
           cp state.json state_short.json site/ 2>/dev/null || true
           touch site/.nojekyll
 
-      # 4) Upload the Pages artifact (dashboard only)
+      # 4) Upload the Pages artifact (dashboard only). Named github-pages, as deploy-pages expects.
       - name: Upload Pages artifact
         if: always()
         uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages
           path: site
 
-      # 5) Deploy directly through GitHub Pages (must finish within one minute)
+  # Separate job: a Pages problem can no longer mark the trading job as failed,
+  # and the deploy gets its own timeout.
+  deploy:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        if: always()
         uses: actions/deploy-pages@v5
         with:
           timeout: 60000
