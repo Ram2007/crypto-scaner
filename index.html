@@ -55,6 +55,7 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <button style="margin-top:8px;padding:4px 8px" onclick="resetCols()">Reset colours</button>
 </div>
 <div class="s" id="upd">Loading…</div>
+<div id="cdown" class="s" style="text-align:right;font-size:11px;margin:2px 2px 0 0">Refresh in 60s</div>
 <div class="c" style="margin-top:10px"><div class="row" style="align-items:center"><div class="s">Portfolio value (start $2,000)</div><button id="hv" onclick="togHide()" aria-label="Hide or show values" style="padding:2px 6px;background:none;border:none;color:var(--mu)"></button></div><div class="big" id="pv">–</div><div class="s" id="pvx"></div><div style="display:flex;justify-content:flex-end;margin-top:8px"><div class="c" style="margin:0;padding:8px 12px;display:flex;gap:8px;align-items:baseline"><span class="s">Open trades</span> <span class="s">Long</span> <b id="nl" class="big" style="font-size:14px">0</b> <span class="s">Short</span> <b id="ns" class="big" style="font-size:14px">0</b></div></div>
 </div>
 <div style="margin-top:8px"><div class="c" style="margin:0 0 8px"><div class="row" style="align-items:baseline;flex-wrap:wrap;gap:6px 14px"><span><span class="s">Realized long</span> <b id="rl" class="big" style="font-size:14px">–</b></span><span><span class="s">Realized short</span> <b id="rs" class="big" style="font-size:14px">–</b></span></div></div><div class="c" style="margin:0 0 8px"><div class="row" style="align-items:baseline;flex-wrap:wrap;gap:6px 14px"><span><span class="s">BTC 1 hour</span> <b id="b1" class="big" style="font-size:14px">–</b></span><span><span class="s">BTC 4 hour</span> <b id="b4" class="big" style="font-size:14px">–</b></span></div></div></div>
@@ -164,23 +165,23 @@ function drawFunnel(){
   if(!F.some(Boolean)){$('fun').innerHTML='<div class="s">Waiting for the next scanner run…</div>';return;}
   const v=(f,k)=>f&&f[k]!=null?f[k]:null,n=x=>x===null?'–':x;
   const btc=f=>!f?'–':f.btc==='ok'?'<span class="g">ok</span>':f.btc==='blocked'?'<span class="r">blocked</span>':'no data';
-  // bar width = share of the coins that passed the 24h move + volume filter
+  // bar width = share of the coins that passed the volume filter (no 24h change filter)
   const bar=(f,k)=>{const m=v(f,'movers'),x=v(f,k);return m&&x!==null?`<i style="display:block;height:3px;border-radius:2px;margin-top:3px;background:var(--g);opacity:.7;width:${Math.min(100,x/m*100)}%"></i>`:'';};
   const td='text-align:right;padding:5px 4px;min-width:46px';
-  // coins tested by each filter: 24h move = all coins; breakout = coins that passed 24h move;
-  // structure = breakouts minus those rejected as duplicates; 5m = coins that passed structure
-  const IN=(f,k)=>!f?null:k==='movers'?f.total:k==='breakout'?f.movers:k==='structure'?(f.breakout||0)-(f.dup||0):k==='m5'?f.structure:null;
+  // coins tested by each filter: volume = all coins; breakout = coins that passed volume;
+  // trend = breakouts minus those rejected as duplicates or weak candles; 5m = coins that passed trend
+  const IN=(f,k)=>!f?null:k==='movers'?f.total:k==='breakout'?f.movers:k==='structure'?(f.breakout||0)-(f.dup||0)-(f.candle||0):k==='m5'?f.structure:null;
   const R=(l,k)=>`<tr><td style="padding:5px 0">${l}</td>`+
     F.map(f=>{const x=IN(f,k);return `<td style="${td}"><b>${n(v(f,k))}</b>${x!=null?`<span class="s" style="font-size:11px"> / ${x}</span>`:''}${bar(f,k)}</td>`;}).join('')+'</tr>';
   const t=ms=>ms?ts(ms):'–';
-  const notes=F.map((f,i)=>f&&(f.dup||f.failed||f.late)?['Mom long','Mom short'][i]+': '+[f.dup?f.dup+' already alerted':'',f.failed?f.failed+' order failed':'',f.late?f.late+' not checked (time limit)':'',f.retest?f.retest+' retest skipped':'',f.extended?f.extended+' over 3% extended':''].filter(Boolean).join(', '):'').filter(Boolean).join(' · ');
+  const notes=F.map((f,i)=>f&&(f.dup||f.failed||f.late||f.candle||f.extended)?['Mom long','Mom short'][i]+': '+[f.dup?f.dup+' already alerted':'',f.failed?f.failed+' order failed':'',f.late?f.late+' not checked (time limit)':'',f.candle?f.candle+' weak candle/volume':'',f.extended?f.extended+' over 3% extended':''].filter(Boolean).join(', '):'').filter(Boolean).join(' · ');
   $('fun').innerHTML=`<table style="width:100%;border-collapse:collapse;font-size:14px">
     <tr class="s"><td>Passed / tested</td><td colspan="2" style="text-align:center;border-bottom:1px solid var(--b)">Momentum</td></tr>
     <tr class="s"><td></td>${['Long','Short'].map(x=>`<td style="text-align:right;padding:2px 4px">${x}</td>`).join('')}</tr>
-    ${R('24h move','movers')}
+    ${R('Volume filter','movers')}
     <tr><td style="padding:5px 0">BTC filter</td>${F.map(f=>`<td style="${td}">${btc(f)}</td>`).join('')}</tr>
-    ${R('15m fresh break','breakout')}
-    ${R('1h market structure','structure')}
+    ${R('15m breakout','breakout')}
+    ${R('1h trend (EMA)','structure')}
     ${R('5m confirmation','m5')}
     </table>
     ${notes?`<div class="s" style="margin-top:8px">${notes}</div>`:''}
@@ -239,7 +240,11 @@ function exportHist(){
 let BTC=null;
 async function loadBtc(){BTC=null;try{const r=await fetch(SPOT+'klines?symbol=BTCUSDT&interval=1h&limit=8');const k=await r.json();const now=Date.now();const c=k.filter(x=>x[6]<now).map(x=>+x[4]);if(c.length>=5)BTC={h1:(c[c.length-1]/c[c.length-2]-1)*100,h4:(c[c.length-1]/c[c.length-5]-1)*100};}catch(e){}}
 function renderBtc(){[['b1','h1'],['b4','h4']].forEach(([id,k])=>{const v=BTC?BTC[k]:null;$(id).textContent=mk(v==null?'–':sg(v)+' %');$(id).className='big '+(v==null?'':cl(v));});}
+let CD=60;
+function tickCd(){CD=CD>0?CD-1:60;$('cdown').textContent='Refresh in '+CD+'s';}
+setInterval(tickCd,1000);
 async function refresh(){
+  CD=60;$('cdown').textContent='Refresh in 60s';
   $('upd').textContent='Loading…';
   try{await loadState();await loadPrices();}catch(e){$('upd').textContent='Cannot load state files';}
   await loadBtc();
