@@ -35,7 +35,7 @@ REQUIRE_FUTURES = os.environ.get("REQUIRE_FUTURES_MARKET", "1") == "1"
 MIN_CHANGE = float("-inf")
 MAX_CHANGE = float("inf")
 # 24h quote volume must be 0.2% - 5% of BTCUSDT's own 24h quote volume
-VOL_MIN_PCT_BTC = 0.2
+VOL_MIN_PCT_BTC = 0.1
 VOL_MAX_PCT_BTC = 5.0
 
 # ---------- 15m entry ----------
