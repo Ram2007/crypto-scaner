@@ -43,7 +43,7 @@ LOOKBACK_15M = 50          # breakout high = highest high of the 50 candles BEFO
 BODY_OUT_MIN = 0.5         # at least 50% of the breakout candle body must be above the breakout level
 WICK_MAX = 0.25            # upper wick at most 25% of the breakout candle's high-low range
 VOL_LOOKBACK = 20          # average volume of the previous 20 candles
-VOL_MULT = 1.5             # breakout candle volume must be above 1.5x that average
+VOL_MULT = 1.25             # breakout candle volume must be above 1.5x that average
 MAX_EXTENSION_PCT = float(os.environ.get("MAX_EXTENSION_PCT", "3.0"))   # entry close may be at most this % beyond the break level
 
 # ---------- 1h trend ----------
