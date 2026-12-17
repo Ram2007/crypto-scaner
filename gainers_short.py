@@ -198,6 +198,12 @@ def bump(key):
         funnel[key] = funnel.get(key, 0) + 1
 
 
+def mark(key, sym):
+    """Remember which coin passed a stage (names shown on the dashboard)."""
+    with _FL:
+        funnel.setdefault("names", {}).setdefault(key, []).append(sym)
+
+
 def closed_klines(sym, interval, limit):
     """Finished candles from the Spot API (futures-priced for 1000x contracts).
     Raises md.NoSpotPair for Futures-only symbols, md.SpotUnavailable if Spot is down."""
@@ -586,6 +592,7 @@ def scan():
         DATA_FAIL.append(f"only {total} Spot USDT pairs returned (expected hundreds)")
         print(f"ERROR: only {total} Spot USDT pairs returned: data feed looks broken", flush=True)
     no_fut = 0
+    dropped = []                 # coins with no Futures market
     if LIVE and REQUIRE_FUTURES and cands:
         fset = fx.futures_symbols()
         if fset is None:
@@ -598,11 +605,15 @@ def scan():
                     mapped.append((fs_, chg_, vol_))
                 else:
                     no_fut += 1
+                    dropped.append(s_)
             cands = mapped
     print(f"BTC closed 4h/1h: {btc} | {len(cands)} losers:",
           [(s, round(c, 1)) for s, c, v in cands],
           "| open:", list(active), flush=True)
 
+    funnel.setdefault("names", {})
+    funnel["names"]["movers"] = [s for s, _, _ in cands]
+    funnel["names"]["no_futures"] = dropped
     funnel.update(run=RUN_START, total=total, movers=len(cands), btc="ok", breakout=0,
                   dup=0, retest=0, extended=0, structure=0, m5=0, entered=0, failed=0, late=0)
     funnel["no_futures"] = no_fut
@@ -631,15 +642,18 @@ def scan():
             if not sig:
                 return None
             bump("breakout")
+            mark("breakout", sym)
             if not new_breakout(sym, k15, sig):
                 bump("dup")
                 return None
             if not ema_1h_ok(closed_klines(sym, "1h", 100)):   # Step 2: 1h trend (EMA 20 < EMA 50, EMA 20 falling)
                 return None
             bump("structure")
+            mark("structure", sym)
             if not sell_5m(closed_klines(sym, "5m", 150)):   # Step 3: 5m confirmation
                 return None
             bump("m5")
+            mark("m5", sym)
             return k15, sig, None
         except md.NoSpotPair as e:
             bump("no_spot")
@@ -716,6 +730,7 @@ def scan():
                 funnel["failed"] += 1
             else:
                 funnel["entered"] += 1
+                mark("entered", sym)
             touch()
             save()
             if note.startswith("\nORDER NOT PLACED"):
