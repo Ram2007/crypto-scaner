@@ -43,34 +43,44 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 :root[data-layout=focus] #mkt{display:none}
 #fun td:nth-child(3){border-left:1px solid var(--b)}
 </style><style>
+#set.pop{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(92vw,420px);max-height:85vh;overflow-y:auto;margin:0!important;z-index:40;box-shadow:0 12px 40px rgba(0,0,0,.55);border-radius:14px;padding:14px}
+#setScrim{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;z-index:35}
+#setScrim.open{display:block}
+#set .set-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+#set .set-head b{font-size:16px}
+#set .set-x{background:none;border:none;color:var(--tx);font-size:22px;line-height:1;cursor:pointer;padding:2px 8px}
+#fxs{--sel:#263241}
+:is(#flt,#fxs) .fx-grp{font-size:12px;color:var(--mu);text-transform:uppercase;letter-spacing:.04em;margin:14px 0 2px}
+@media(prefers-color-scheme:light){#fxs{--sel:#e6eef8}}
 #flt{position:fixed;top:0;left:0;bottom:0;width:min(84vw,340px);background:var(--card);border-right:1px solid var(--b);transform:translateX(-105%);transition:transform .2s ease;z-index:30;overflow-y:auto;padding:12px 0 24px;--sel:#263241}
 @media(prefers-color-scheme:light){#flt{--sel:#e6eef8}}
 #flt.open{transform:none}
 #fltScrim{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;z-index:25}
 #fltScrim.open{display:block}
-#flt .fx-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 18px 10px}
-#flt .fx-head b{font-size:16px}
-#flt .fx-close{background:none;border:none;color:var(--tx);font-size:22px;line-height:1;cursor:pointer;padding:4px 8px}
-#flt .fx-run{font-size:12px;color:var(--mu);padding:0 18px 10px;display:block}
-#flt .fx-tabs{display:flex;flex-direction:column;gap:2px;padding-right:12px}
-#flt .fx-tab{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;padding:12px 18px;border:none;border-radius:0 24px 24px 0;background:none;color:var(--tx);cursor:pointer;font:inherit;text-align:left}
-#flt .fx-tab.on{background:var(--sel);font-weight:600}
-#flt .fx-badge{font-size:12px;padding:2px 9px;border-radius:12px;background:var(--b)}
-#flt .fx-badge.g{background:#2ecc7133}
-#flt .fx-seg{display:flex;gap:6px;margin:12px 18px}
-#flt .fx-seg button{flex:1;font:inherit;color:var(--tx);background:none;border:1px solid var(--b);border-radius:8px;padding:6px 10px;cursor:pointer}
-#flt .fx-seg button.on{background:var(--sel);font-weight:600}
+:is(#flt,#fxs) .fx-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 18px 10px}
+:is(#flt,#fxs) .fx-head b{font-size:16px}
+:is(#flt,#fxs) .fx-close{background:none;border:none;color:var(--tx);font-size:22px;line-height:1;cursor:pointer;padding:4px 8px}
+:is(#flt,#fxs) .fx-run{font-size:12px;color:var(--mu);padding:0 18px 10px;display:block}
+:is(#flt,#fxs) .fx-tabs{display:flex;flex-direction:column;gap:2px;padding-right:12px}
+:is(#flt,#fxs) .fx-tab{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;padding:12px 18px;border:none;border-radius:0 24px 24px 0;background:none;color:var(--tx);cursor:pointer;font:inherit;text-align:left}
+:is(#flt,#fxs) .fx-tab.on{background:var(--sel);font-weight:600}
+:is(#flt,#fxs) .fx-badge{font-size:12px;padding:2px 9px;border-radius:12px;background:var(--b)}
+:is(#flt,#fxs) .fx-badge.g{background:#2ecc7133}
+:is(#flt,#fxs) .fx-in{width:110px;background:none;color:var(--tx);border:1px solid var(--b);border-radius:6px;padding:4px 6px;font:inherit;text-align:right}
+:is(#flt,#fxs) .fx-seg{display:flex;gap:6px;margin:12px 18px}
+:is(#flt,#fxs) .fx-seg button{flex:1;font:inherit;color:var(--tx);background:none;border:1px solid var(--b);border-radius:8px;padding:6px 10px;cursor:pointer}
+:is(#flt,#fxs) .fx-seg button.on{background:var(--sel);font-weight:600}
 #flt #fx-panel{padding:0 14px}
-#flt .fx-card{border:1px solid var(--b);border-radius:10px;padding:12px;margin-top:10px}
-#flt .fx-card h2{font-size:15px;margin:0 0 6px}
-#flt .fx-mu{color:var(--mu);font-size:13px}
-#flt .fx-row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--b)}
-#flt .fx-row:first-of-type{border-top:0}
-#flt .fx-v{font-variant-numeric:tabular-nums;font-weight:600}
-#flt .fx-ok{color:var(--g)}
-#flt .fx-bad{color:var(--r)}
-#flt .fx-chips{display:flex;flex-wrap:wrap;gap:6px}
-#flt .fx-chip{font-size:12px;padding:3px 8px;border:1px solid var(--b);border-radius:12px}
+:is(#flt,#fxs) .fx-card{border:1px solid var(--b);border-radius:10px;padding:12px;margin-top:10px}
+:is(#flt,#fxs) .fx-card h2{font-size:15px;margin:0 0 6px}
+:is(#flt,#fxs) .fx-mu{color:var(--mu);font-size:13px}
+:is(#flt,#fxs) .fx-row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--b)}
+:is(#flt,#fxs) .fx-row:first-of-type{border-top:0}
+:is(#flt,#fxs) .fx-v{font-variant-numeric:tabular-nums;font-weight:600}
+:is(#flt,#fxs) .fx-ok{color:var(--g)}
+:is(#flt,#fxs) .fx-bad{color:var(--r)}
+:is(#flt,#fxs) .fx-chips{display:flex;flex-wrap:wrap;gap:6px}
+:is(#flt,#fxs) .fx-chip{font-size:12px;padding:3px 8px;border:1px solid var(--b);border-radius:12px}
 #flt ul{margin:8px 0 0;padding-left:18px}
 #flt li{margin:4px 0;font-size:14px}
 #fltBtn{position:fixed;top:10px;left:10px;z-index:20;background:var(--card);color:var(--tx);border:1px solid var(--b);border-radius:8px;width:40px;height:40px;font-size:20px;line-height:1;cursor:pointer}
@@ -81,11 +91,16 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <button onclick="exportHist()" aria-label="Export trade history" title="Export trade history (CSV)" style="padding:8px 10px;display:inline-flex"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
 <button onclick="refresh()" aria-label="Refresh" style="padding:8px 10px;display:inline-flex"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
 </span></div>
+<div id="setScrim" onclick="togSet()"></div>
 <div class="c" id="set" style="display:none;margin-top:8px">
+<div class="set-head"><b>Settings</b><button class="set-x" onclick="togSet()" aria-label="Close">×</button></div>
+<div id="fxs"><div id="fx-settings"></div></div>
+<div hidden>
 <div class="s">Style</div><div id="themes" style="margin:2px -2px"></div>
 <div class="s" style="margin-top:10px">Layout</div><div id="layouts" style="margin:2px -2px"></div>
 <div class="s" style="margin-top:10px">Custom colours</div><div id="cols" style="margin-top:4px"></div>
 <button style="margin-top:8px;padding:4px 8px" onclick="resetCols()">Reset colours</button>
+</div>
 </div>
 <div class="s" id="upd">Loading…</div>
 <div id="cdown" class="s" style="text-align:right;font-size:11px;margin:2px 2px 0 0">Refresh in 60s</div>
@@ -115,7 +130,6 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
     <button id="fsS" onclick="FLT.setSide('short')">Short</button>
   </div>
   <div id="fx-panel"></div>
-  <div id="fx-settings"></div>
 </section>
 <script>
 (function(){
@@ -207,34 +221,96 @@ function panel(){
   $('fx-panel').innerHTML=h;
 }
 
-// Read-only view of filters.json. Changes are made on GitHub (only the repo owner can commit).
-// Set REPO to your repository, e.g. "yourname/crypto-scaner".
+// Filter settings: read from GitHub, shown read-only, and editable through the Worker.
+// Set REPO and WORKER_URL (see the setup steps). The password is typed each time and never stored.
 const REPO='Ram2007/crypto-scaner';
-let FILE=null;
-async function loadSettings(){try{const r=await fetch('filters.json?t='+Date.now(),{cache:'no-store'});FILE=r.ok?await r.json():null;}catch(e){FILE=null;}}
+const BRANCH='main';
+const WORKER_URL='https://filters-saver.thulasiramda.workers.dev';   // your Worker URL
+let FILE=null, EDIT=false, MSG='';
+const workerReady=()=>!WORKER_URL.includes('YOUR-SUBDOMAIN');
+const esc=v=>String(v).replace(/[<>&"']/g,'');
+async function getFilters(){
+  const urls=[`https://raw.githubusercontent.com/${REPO}/${BRANCH}/filters.json?t=${Date.now()}`,`filters.json?t=${Date.now()}`];
+  for(const u of urls){ try{const r=await fetch(u,{cache:'no-store'}); if(r.ok) return await r.json();}catch(e){} }
+  return null;
+}
+async function loadSettings(){ FILE=await getFilters(); }
+const GROUPS=[['24h','24 hours'],['1h','1 hour'],['15m','15 min'],['5m','5 min'],['trade','Trade']];
+const GROUP_OF={VOL_MIN_PCT_BTC:'24h',VOL_MAX_PCT_BTC:'24h',BTC_DROP_4H:'24h',BTC_DROP_1H:'24h',BTC_RISE_4H:'24h',BTC_RISE_1H:'24h',
+  SWING_COUNT:'1h',SWING_N:'1h',BODY_OUT_MIN:'15m',WICK_MAX:'15m',VOL_LOOKBACK:'15m',VOL_MULT:'15m',MAX_EXTENSION_PCT:'15m',
+  OBV_EMA:'5m',RSI_LO:'5m',RSI_HI:'5m',ADX_MIN:'5m',MAX_STOP_PCT:'trade',MAX_OPEN:'trade',TRADE_USD:'trade',MARGIN_USD:'trade'};
+// {"24h": {"VOL_MULT": 1}} -> {"VOL_MULT": 1}; flat files also work
+const flat=o=>{const r={};for(const[k,v]of Object.entries(o||{})){if(v&&typeof v==='object')Object.assign(r,v);else r[k]=v;}return r;};
 function renderSettings(){
-  const file=FILE&&FILE[SIDE]?FILE[SIDE]:null, used=(F[SIDE]&&F[SIDE].settings)||null;
   const side=SIDE==='long'?'Long':'Short';
-  let h=`<div class="fx-card"><h2>Filter settings · ${side}</h2>`;
-  if(!file) h+='<div class="fx-mu">filters.json not found: the scanner defaults are used.</div>';
-  else Object.keys(file).forEach(k=>{
-    const fv=file[k], uv=used?used[k]:undefined, diff=uv!==undefined&&uv!==fv;
-    h+=`<div class="fx-row"><span>${String(k).replace(/[<>&]/g,'')}</span><span class="fx-v">${String(fv).replace(/[<>&]/g,'')}${diff?` <span class="fx-bad">(in use: ${String(uv).replace(/[<>&]/g,'')})</span>`:''}</span></div>`;
-  });
-  const link=REPO.startsWith('OWNER')?'Set REPO in index.html to link to the file.'
-    :`<a href="https://github.com/${REPO}/edit/main/filters.json" target="_blank" rel="noopener">Edit filters.json on GitHub</a>`;
-  h+=`<div class="fx-mu" style="margin-top:8px">${link}</div></div>`;
+  const file=FILE&&FILE[SIDE]?flat(FILE[SIDE]):null, used=(F[SIDE]&&F[SIDE].settings)||null;
+  let h=`<div class="fx-seg" style="margin:0 0 8px"><button class="${SIDE==='long'?'on':''}" onclick="FLT.setSide('long')">Long</button><button class="${SIDE==='short'?'on':''}" onclick="FLT.setSide('short')">Short</button></div>`;
+  h+=`<div class="fx-card"><h2>Filter settings · ${side}</h2>`;
+  if(!file){
+    h+='<div class="fx-mu">filters.json not found: the scanner defaults are used.</div>';
+  } else {
+    const groups=GROUPS.map(([g,label])=>({label,keys:Object.keys(file).filter(k=>GROUP_OF[k]===g)})).filter(x=>x.keys.length);
+    const other=Object.keys(file).filter(k=>!GROUP_OF[k]);
+    if(other.length) groups.push({label:'Other',keys:other});
+    if(!EDIT){
+      groups.forEach(x=>{
+        h+=`<div class="fx-grp">${x.label}</div>`;
+        x.keys.forEach(k=>{
+          const fv=file[k], uv=used?used[k]:undefined, diff=uv!==undefined&&uv!==fv;
+          h+=`<div class="fx-row"><span>${esc(k)}</span><span class="fx-v">${esc(fv)}${diff?` <span class="fx-bad">(in use: ${esc(uv)})</span>`:''}</span></div>`;
+        });
+      });
+      h+=`<div class="fx-seg" style="margin:10px 0 0"><button onclick="FLT.edit()" ${workerReady()?'':'disabled'}>Edit values</button></div>`;
+      if(!workerReady()) h+='<div class="fx-mu" style="margin-top:6px">Set WORKER_URL in index.html to enable editing here.</div>';
+    } else {
+      groups.forEach(x=>{
+        h+=`<div class="fx-grp">${x.label}</div>`;
+        x.keys.forEach(k=>{
+          h+=`<div class="fx-row"><span>${esc(k)}</span><input class="fx-in" type="number" step="any" data-k="${esc(k)}" value="${esc(file[k])}"></div>`;
+        });
+      });
+      h+=`<div class="fx-row"><span>Password</span><input class="fx-in" id="fx-pw" type="password" autocomplete="off"></div>`;
+      h+=`<div class="fx-seg" style="margin:10px 0 0"><button onclick="FLT.save()">Save</button><button onclick="FLT.cancel()">Cancel</button></div>`;
+    }
+  }
+  if(MSG) h+=`<div class="fx-mu" style="margin-top:8px">${esc(MSG)}</div>`;
+  if(!REPO.startsWith('OWNER')) h+=`<div class="fx-mu" style="margin-top:8px"><a href="https://github.com/${REPO}/edit/${BRANCH}/filters.json" target="_blank" rel="noopener">Edit filters.json on GitHub</a></div>`;
+  h+='</div>';
   $('fx-settings').innerHTML=h;
 }
-function render(){ tabs(); panel(); renderSettings(); }
+function edit(){ EDIT=true; MSG=''; renderSettings(); }
+function cancel(){ EDIT=false; MSG=''; renderSettings(); }
+async function save(){
+  const side=SIDE, orig=flat((FILE&&FILE[side])||{}), values={};
+  let bad=null;
+  document.querySelectorAll('#fx-settings input[data-k]').forEach(i=>{
+    if(i.value.trim()==='') return;
+    const v=Number(i.value);
+    if(!Number.isFinite(v)){ bad=i.dataset.k; return; }
+    if(v!==Number(orig[i.dataset.k])) values[i.dataset.k]=v;
+  });
+  const pw=($('fx-pw')||{}).value||'';
+  if(bad){ MSG=`${bad} must be a number.`; renderSettings(); return; }
+  if(!Object.keys(values).length){ MSG='No values changed.'; renderSettings(); return; }
+  if(!pw){ MSG='Enter the password.'; renderSettings(); return; }
+  MSG='Saving…'; renderSettings();
+  try{
+    const r=await fetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw,side,values})});
+    const d=await r.json().catch(()=>({}));
+    if(r.ok){ MSG=`Saved ${Object.keys(values).length} value(s). The next scan uses them.`; EDIT=false; await loadSettings(); }
+    else MSG=d.error||`Save failed (${r.status}).`;
+  }catch(e){ MSG='Could not reach the save service.'; }
+  renderSettings();
+}
+function render(){ tabs(); panel(); if(!EDIT) renderSettings(); }
 function pick(id){SEL=id;render();}
-function setSide(s){SIDE=s;$('fsL').classList.toggle('on',s==='long');$('fsS').classList.toggle('on',s==='short');render();}
+function setSide(s){SIDE=s;EDIT=false;MSG='';$('fsL').classList.toggle('on',s==='long');$('fsS').classList.toggle('on',s==='short');render();}
 
 async function load(){
   for(const side of ['long','short']){
     try{const r=await fetch(SRC[side]+'?t='+Date.now(),{cache:'no-store'});const d=await r.json();F[side]=d.funnel||{};}catch(e){F[side]={};}
   }
-  await loadSettings();
+  if(!EDIT) await loadSettings();
   const run=F[SIDE].run;
   $('fx-run').textContent='Counts from the last scan'+(run?' ('+new Date(run).toLocaleString()+')':'');
   render();
@@ -242,7 +318,7 @@ async function load(){
 function open(){$('flt').classList.add('open');$('fltScrim').classList.add('open');}
 function close(){$('flt').classList.remove('open');$('fltScrim').classList.remove('open');}
 function toggle(){$('flt').classList.contains('open')?close():open();}
-window.FLT={pick,setSide,load,open,close,toggle};
+window.FLT={pick,setSide,load,open,close,toggle,edit,cancel,save};
 })();
 
 const $=id=>document.getElementById(id);
@@ -262,7 +338,10 @@ function setCol(v,x){CC[v]=x;try{localStorage.setItem('cols',JSON.stringify(CC))
 function drawCols(){$('cols').innerHTML=CV.map(([v,l])=>`<label class="s" style="display:inline-flex;align-items:center;gap:6px;margin:4px 12px 4px 0"><input type="color" value="${CC[v]||cur(v)}" onchange="setCol('${v}',this.value)">${l}</label>`).join('');}
 function resetCols(){CC={};try{localStorage.removeItem('cols');}catch(e){}applyCols();drawCols();}
 function pickTheme(x){resetCols();setTheme(x);}
-function togSet(){const s=$('set');s.style.display=s.style.display==='none'?'':'none';}
+function togSet(){const s=$('set'),open=s.style.display==='';   // open = currently shown
+  s.style.display=open?'none':'';
+  s.classList.toggle('pop',!open);
+  $('setScrim').classList.toggle('open',!open);}
 applyCols();
 const SV='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">';
 const EYE=SV+'<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';

@@ -35,6 +35,30 @@ KEYS = {
 }
 
 
+# Timeframe groups used by the dashboard and the Worker. The file may be grouped
+# ({"long": {"24h": {...}, "1h": {...}}}) or flat ({"long": {"VOL_MULT": 1.25}}).
+GROUP_OF = {
+    "VOL_MIN_PCT_BTC": "24h", "VOL_MAX_PCT_BTC": "24h",
+    "BTC_DROP_4H": "24h", "BTC_DROP_1H": "24h", "BTC_RISE_4H": "24h", "BTC_RISE_1H": "24h",
+    "SWING_COUNT": "1h", "SWING_N": "1h",
+    "BODY_OUT_MIN": "15m", "WICK_MAX": "15m", "VOL_LOOKBACK": "15m", "VOL_MULT": "15m",
+    "MAX_EXTENSION_PCT": "15m",
+    "OBV_EMA": "5m", "RSI_LO": "5m", "RSI_HI": "5m", "ADX_MIN": "5m",
+    "MAX_STOP_PCT": "trade", "MAX_OPEN": "trade", "TRADE_USD": "trade", "MARGIN_USD": "trade",
+}
+
+
+def flatten(block):
+    """{"24h": {"VOL_MULT": 1}, "X": 2} -> {"VOL_MULT": 1, "X": 2} (also accepts flat blocks)."""
+    out = {}
+    for k, v in (block or {}).items():
+        if isinstance(v, dict):
+            out.update(v)
+        else:
+            out[k] = v
+    return out
+
+
 def load(side, current):
     """Return {name: value} to apply on top of the scanner's defaults (current)."""
     try:
@@ -48,6 +72,7 @@ def load(side, current):
     block = data.get(side) if isinstance(data, dict) else None
     if not isinstance(block, dict):
         return {}
+    block = flatten(block)
     out = {}
     for k in KEYS[side]:
         if k not in block or k not in current or k not in RANGES:

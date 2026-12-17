@@ -1,44 +1,64 @@
 {
   "long": {
-    "VOL_MIN_PCT_BTC": 0.1,
-    "VOL_MAX_PCT_BTC": 5.0,
-    "BODY_OUT_MIN": 0.5,
-    "WICK_MAX": 0.25,
-    "VOL_LOOKBACK": 20,
-    "VOL_MULT": 1.25,
-    "MAX_EXTENSION_PCT": 3.0,
-    "SWING_COUNT": 2,
-    "SWING_N": 2,
-    "OBV_EMA": 20,
-    "RSI_LO": 55,
-    "RSI_HI": 70,
-    "ADX_MIN": 20,
-    "BTC_DROP_4H": 2.5,
-    "BTC_DROP_1H": 2.0,
-    "MAX_STOP_PCT": 5.0,
-    "MAX_OPEN": 10,
-    "TRADE_USD": 200,
-    "MARGIN_USD": 10
+    "24h": {
+      "VOL_MIN_PCT_BTC": 0.1,
+      "VOL_MAX_PCT_BTC": 5.0,
+      "BTC_DROP_4H": 2.5,
+      "BTC_DROP_1H": 2.0
+    },
+    "1h": {
+      "SWING_COUNT": 2,
+      "SWING_N": 2
+    },
+    "15m": {
+      "BODY_OUT_MIN": 0.5,
+      "WICK_MAX": 0.25,
+      "VOL_LOOKBACK": 20,
+      "VOL_MULT": 1.25,
+      "MAX_EXTENSION_PCT": 3.0
+    },
+    "5m": {
+      "OBV_EMA": 20,
+      "RSI_LO": 55,
+      "RSI_HI": 70,
+      "ADX_MIN": 20
+    },
+    "trade": {
+      "MAX_STOP_PCT": 5.0,
+      "MAX_OPEN": 10,
+      "TRADE_USD": 200,
+      "MARGIN_USD": 10
+    }
   },
   "short": {
-    "VOL_MIN_PCT_BTC": 0.1,
-    "VOL_MAX_PCT_BTC": 5.0,
-    "BODY_OUT_MIN": 0.5,
-    "WICK_MAX": 0.25,
-    "VOL_LOOKBACK": 20,
-    "VOL_MULT": 1.5,
-    "MAX_EXTENSION_PCT": 3.0,
-    "SWING_COUNT": 2,
-    "SWING_N": 2,
-    "OBV_EMA": 20,
-    "RSI_LO": 30,
-    "RSI_HI": 45,
-    "ADX_MIN": 20,
-    "MAX_STOP_PCT": 5.0,
-    "MAX_OPEN": 10,
-    "TRADE_USD": 200,
-    "MARGIN_USD": 10,
-    "BTC_RISE_4H": 2.5,
-    "BTC_RISE_1H": 2.0
+    "24h": {
+      "VOL_MIN_PCT_BTC": 0.1,
+      "VOL_MAX_PCT_BTC": 5.0,
+      "BTC_RISE_4H": 2.5,
+      "BTC_RISE_1H": 2.0
+    },
+    "1h": {
+      "SWING_COUNT": 2,
+      "SWING_N": 2
+    },
+    "15m": {
+      "BODY_OUT_MIN": 0.5,
+      "WICK_MAX": 0.25,
+      "VOL_LOOKBACK": 20,
+      "VOL_MULT": 1.5,
+      "MAX_EXTENSION_PCT": 3.0
+    },
+    "5m": {
+      "OBV_EMA": 20,
+      "RSI_LO": 30,
+      "RSI_HI": 45,
+      "ADX_MIN": 20
+    },
+    "trade": {
+      "MAX_STOP_PCT": 5.0,
+      "MAX_OPEN": 10,
+      "TRADE_USD": 200,
+      "MARGIN_USD": 10
+    }
   }
 }
