@@ -209,7 +209,7 @@ function panel(){
 
 // Read-only view of filters.json. Changes are made on GitHub (only the repo owner can commit).
 // Set REPO to your repository, e.g. "yourname/crypto-scaner".
-const REPO='OWNER/REPO';
+const REPO='Ram2007/crypto-scaner';
 let FILE=null;
 async function loadSettings(){try{const r=await fetch('filters.json?t='+Date.now(),{cache:'no-store'});FILE=r.ok?await r.json():null;}catch(e){FILE=null;}}
 function renderSettings(){
