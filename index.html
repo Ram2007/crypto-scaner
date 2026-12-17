@@ -125,26 +125,31 @@ const ts=ms=>ms?new Date(ms).toLocaleString([], {day:'numeric',month:'short',hou
 const SL=0.05,LAD=5,LCAP=95;
 function lk(n){return Math.min(n,LAD+LCAP)-LAD;}   // locked profit % for a completed step n
 function lv(t){const sh=t.side==='short',n=t.step||0,d=sh?-1:1;
-  const stop=n?t.entry*(1+d*lk(n)/100):(t.stop||t.entry*(1-d*SL));
+  const stop=t.synced?t.stop:(n?t.entry*(1+d*lk(n)/100):(t.stop||t.entry*(1-d*SL)));
   const nx=n?n+1:LAD;
   if(n>=LAD+LCAP)return {stop,n,nx:null};            // lock is fixed from +100% on
   return {stop,n,nx,trig:t.entry*(1+d*nx/100),ns:t.entry*(1+d*lk(nx)/100)};}
 const pcs=(a,b)=>sg((a/b-1)*100)+'%';
-let S={act:[],his:[],up:0,fn:[]},P={};
+let S={act:[],his:[],up:0,fn:[]},P={},MG=null;
+const MGR='manager_state.json';   // stop manager: exchange fill price, live stop, step per trade
 async function getJ(u){try{const r=await fetch(u+'?t='+Date.now(),{cache:'no-store'});return r.ok?await r.json():null;}catch(e){return null;}}
 // two scanners: momentum long (after a pump) and momentum short (after a drop)
 const SRC=[['state.json','long','momentum'],['state_short.json','short','momentum']];
 async function loadState(){
-  const D=await Promise.all(SRC.map(x=>getJ(x[0])));
+  const [D,M]=await Promise.all([Promise.all(SRC.map(x=>getJ(x[0]))),getJ(MGR)]);MG=M;
   const act=[],his=[];
   D.forEach((d,i)=>{if(!d)return;const [,side,strat]=SRC[i];
     Object.entries(d.active||{}).forEach(([s,t])=>act.push({...t,sym:s,side,strat}));
     (d.history||[]).forEach(h=>his.push({...h,side,strat}));});
+  act.forEach(t=>{const m=MG&&MG.trades&&MG.trades[t.sym];
+    t.synced=!!(m&&m.side===t.side&&m.stop);
+    if(t.synced){t.entry=m.entry;t.stop=m.stop;t.step=m.step||0;t.qty=m.qty||t.qty;t.clamped=!!m.clamped_pending;}});
   his.sort((a,b)=>(a.closed||0)-(b.closed||0));
   const up=Math.max(0,...D.map(d=>(d&&d.updated)||0)),run=Math.max(0,...D.map(d=>(d&&d.last_run)||0));
+  LR=Math.max(0,...D.map(d=>(d&&(d.run_done||d.last_run))||0));
   S={act,his,up,fn:D.map(d=>d&&d.funnel)};
   $('upd').innerHTML=D.every(d=>!d)?'Cannot load state files':
-    'Last workflow run: '+(run?ts(run):'–')+'<br>Last trade change: '+(up?ts(up):'none yet');
+    'Last workflow run: '+(run?ts(run):'–')+'<br>Last trade change: '+(up?ts(up):'none yet')+'<br>Stop sync: '+(MG&&MG.updated?ts(MG.updated):'–');
 }
 const SPOT='https://data-api.binance.vision/api/v3/';   // Spot market data (the Futures price API is blocked from many regions)
 const MULT=[['1000000',1e6],['1M',1e6],['10000',1e4],['1000',1e3]];   // 1000PEPEUSDT trades 1000 PEPE
@@ -201,8 +206,8 @@ function render(){
     const stage=q.n===0?'first stop (breakout candle '+(sh?'high':'low')+')':q.n===LAD?'breakeven (entry)':'locked at '+(q.n-LAD>0?'+':'')+(q.n-LAD)+'%';
     return `<div class="c"><div class="row"><span><b>${esc(t.sym)}</b>${tag(t.side,t.strat)}</span><span class="v ${pnl===null?'':cl(pnl)}">${mk(pnl===null?'…':sg(pc)+'% · '+sg(pnl)+' $')}</span></div>
     <div class="bar"><i style="left:${pos}%"></i></div>
-    <div class="row s"><span>Stop loss ${fp(q.stop)} (${pcs(q.stop,t.entry)})</span><span>Now ${p?fp(p):'…'}</span><span>Next SL ${q.nx?fp(q.trig)+' ('+pcs(q.trig,t.entry)+')':'none'}</span></div>
-    <div class="row s"><span>Entry ${fp(t.entry)}</span><span>${t.live&&t.live.lev?t.live.lev+'x':'–'} · Qty ${+t.qty.toPrecision(5)}</span><span>Stop: ${stage}</span></div>
+    <div class="row s"><span>Stop ${fp(q.stop)} (${pcs(q.stop,t.entry)})${t.synced?'':' est.'}${t.clamped?' clamped':''}</span><span>Spot ${p?fp(p):'…'}</span><span>Next SL ${q.nx?fp(q.trig)+' ('+pcs(q.trig,t.entry)+')':'none'}</span></div>
+    <div class="row s"><span>Entry ${fp(t.entry)}${t.synced?' fill':' signal'}</span><span>${t.live&&t.live.lev?t.live.lev+'x':'–'} · Qty ${+t.qty.toPrecision(5)}</span><span>Stop: ${stage}</span></div>
     <div class="s">${ts(t.opened)}</div></div>`;}).join(''):'<p class="mu">No open trades</p>';
   $('un').textContent=mk(A.length?sg(un)+' $':'–');$('un').className='big '+(A.length?cl(un):'');
   const w=H.filter(h=>h.pnl>0).length;
@@ -241,17 +246,22 @@ function exportHist(){
 let BTC=null;
 async function loadBtc(){BTC=null;try{const r=await fetch(SPOT+'klines?symbol=BTCUSDT&interval=1h&limit=8');const k=await r.json();const now=Date.now();const c=k.filter(x=>x[6]<now).map(x=>+x[4]);if(c.length>=5)BTC={h1:(c[c.length-1]/c[c.length-2]-1)*100,h4:(c[c.length-1]/c[c.length-5]-1)*100};}catch(e){}}
 function renderBtc(){[['b1','h1'],['b4','h4']].forEach(([id,k])=>{const v=BTC?BTC[k]:null;$(id).textContent=mk(v==null?'–':sg(v)+' %');$(id).className='big '+(v==null?'':cl(v));});}
-let CD=60;
-function tickCd(){CD=CD>0?CD-1:60;$('cdown').textContent='Refresh in '+CD+'s';}
+// Countdown starts when a scan run finishes (run_done in the state files), not on page load or refresh.
+// Scans run every 15 minutes, so the dashboard reloads 60 s after each run ends.
+const POST_RUN=60000, RUN_GAP=15*60000;
+let LR=0, TGT=0;                                   // LR: last run end (ms), TGT: next reload (ms)
+function nextTarget(now){if(!LR)return now+POST_RUN;let t=LR+POST_RUN;while(t<=now)t+=RUN_GAP;return t;}
+function tickCd(){const now=Date.now();if(!TGT)TGT=nextTarget(now);
+  if(now>=TGT){TGT=nextTarget(now);refresh();return;}
+  $('cdown').textContent='Refresh in '+Math.ceil((TGT-now)/1000)+'s';}
 setInterval(tickCd,1000);
 async function refresh(){
-  CD=60;$('cdown').textContent='Refresh in 60s';
   $('upd').textContent='Loading…';
   try{await loadState();await loadPrices();}catch(e){$('upd').textContent='Cannot load state files';}
   await loadBtc();
   render();renderBtc();
+  TGT=nextTarget(Date.now());
 }
 refresh();
-setInterval(refresh,60000);
 </script>
 </body></html>
