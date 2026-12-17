@@ -18,6 +18,11 @@
       "MAX_EXTENSION_PCT": 3.0
     },
     "5m": {
+      "EMA_FAST": 12,
+      "EMA_SLOW": 26,
+      "MACD_FAST": 12,
+      "MACD_SLOW": 26,
+      "MACD_SIGNAL": 9,
       "OBV_EMA": 0,
       "RSI_LO": 0,
       "RSI_HI": 0,
@@ -49,6 +54,11 @@
       "MAX_EXTENSION_PCT": 3.0
     },
     "5m": {
+      "EMA_FAST": 12,
+      "EMA_SLOW": 26,
+      "MACD_FAST": 12,
+      "MACD_SLOW": 26,
+      "MACD_SIGNAL": 9,
       "OBV_EMA": 20,
       "RSI_LO": 30,
       "RSI_HI": 45,

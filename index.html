@@ -179,21 +179,23 @@ function allStages(side){
               'Volume above 1.5× the average of the previous 20 candles',
               'Close at most 3% below the breakdown level']},
     {id:'1h',name:'1 hour',pass:str,coins:NM(f,'structure'),
-     rejected:[['Trend not confirmed on 1h',Math.max(0,bo-dup-str)]],
-     rules:s?['EMA 20 above EMA 50',
-              'Close above EMA 20, and EMA 20 rising',
-              '1h market structure (last 2 swing highs/lows)']
-            :['EMA 20 below EMA 50',
-              'Close below EMA 20, and EMA 20 falling',
-              '1h market structure (last 2 swing highs/lows)']},
+     rejected:[['1h market structure not confirmed',Math.max(0,bo-dup-str)]],
+     rules:s?['Higher swing high: the last 2 confirmed 1h swing highs are rising',
+              'Higher swing low: the last 2 confirmed 1h swing lows are rising',
+              'Market structure only, no EMA filter']
+            :['Lower swing high: the last 2 confirmed 1h swing highs are falling',
+              'Lower swing low: the last 2 confirmed 1h swing lows are falling',
+              'Market structure only, no EMA filter']},
     {id:'5m',name:'5 mins',pass:m5,coins:NM(f,'m5'),
      rejected:[['Confirmation not met',Math.max(0,str-m5)]],
-     rules:s?['EMA 12 above EMA 26, close above EMA 26',
+     rules:s?['A setting of 0 turns that indicator off',
+              'EMA 12 above EMA 26, close above EMA 26',
               'RSI between 55 and 70 and rising',
               'MACD above its signal line',
               'ADX above 20 with +DI above −DI',
               'OBV above its 20-period EMA']
-            :['EMA 12 below EMA 26, close below EMA 26',
+            :['A setting of 0 turns that indicator off',
+              'EMA 12 below EMA 26, close below EMA 26',
               'RSI between 30 and 45 and falling',
               'MACD below its signal line',
               'ADX above 20 with −DI above +DI',
@@ -238,7 +240,7 @@ async function loadSettings(){ FILE=await getFilters(); }
 const GROUPS=[['24h','24 hours'],['1h','1 hour'],['15m','15 min'],['5m','5 min'],['trade','Trade']];
 const GROUP_OF={VOL_MIN_PCT_BTC:'24h',VOL_MAX_PCT_BTC:'24h',BTC_DROP_4H:'24h',BTC_DROP_1H:'24h',BTC_RISE_4H:'24h',BTC_RISE_1H:'24h',
   SWING_COUNT:'1h',SWING_N:'1h',BODY_OUT_MIN:'15m',WICK_MAX:'15m',VOL_LOOKBACK:'15m',VOL_MULT:'15m',MAX_EXTENSION_PCT:'15m',
-  OBV_EMA:'5m',RSI_LO:'5m',RSI_HI:'5m',ADX_MIN:'5m',MAX_STOP_PCT:'trade',MAX_OPEN:'trade',TRADE_USD:'trade',MARGIN_USD:'trade'};
+  EMA_FAST:'5m',EMA_SLOW:'5m',MACD_FAST:'5m',MACD_SLOW:'5m',MACD_SIGNAL:'5m',OBV_EMA:'5m',RSI_LO:'5m',RSI_HI:'5m',ADX_MIN:'5m',MAX_STOP_PCT:'trade',MAX_OPEN:'trade',TRADE_USD:'trade',MARGIN_USD:'trade'};
 // {"24h": {"VOL_MULT": 1}} -> {"VOL_MULT": 1}; flat files also work
 const flat=o=>{const r={};for(const[k,v]of Object.entries(o||{})){if(v&&typeof v==='object')Object.assign(r,v);else r[k]=v;}return r;};
 function renderSettings(){

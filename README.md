@@ -13,9 +13,9 @@ does one stop-manager pass. Data = Binance Spot (`market_data.py`); orders = Bin
   * **extended** - the closed candle is more than `MAX_EXTENSION_PCT` (3%) beyond the level.
 * **No retest re-entry:** a coin traded before may enter again only on a NEW level (higher for
   long, lower for short).
-* **1h market structure only (needs 2 swing highs and 2 swing lows, swing = 2 bars each side):** long = higher swing high + higher swing low; short = lower swing
+* **1h market structure only, no EMA filter (needs 2 swing highs and 2 swing lows, swing = 2 bars each side):** long = higher swing high + higher swing low; short = lower swing
   high + lower swing low. Price does not have to break the swing levels.
-* **5m confirmation:** EMA 12/26, MACD, RSI, OBV.
+* **5m confirmation:** EMA 12/26, MACD 12/26/9, RSI, ADX, OBV. Each is editable in `filters.json` (5m group). **A value of 0 turns that indicator off:** `EMA_FAST`/`EMA_SLOW` (either 0 = EMA check off), `MACD_FAST`/`MACD_SLOW`/`MACD_SIGNAL` (any 0 = MACD off), `OBV_EMA`, `ADX_MIN`, and RSI (`RSI_LO` and `RSI_HI` both 0 = RSI off; a single 0 only drops that bound).
 * **Initial stop = breakout candle low (long) / high (short).** The trade is skipped if that stop is more than 5% from entry (`MAX_STOP_PCT`); the stop is never placed looser than 5%.
 * **Order size filter:** `MARKET_LOT_SIZE` is used when available, otherwise `LOT_SIZE`.
 

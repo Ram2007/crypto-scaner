@@ -24,7 +24,7 @@ CAPTION_MAX = 1024           # Telegram photo caption limit
 TEXT_MAX = 4000
 
 COLORS = {"entry": "#ffffff", "stop": "#ff3b3b", "level": "#2d7dd2", "exit": "#c77dff",
-          "up": "#2a9d8f", "down": "#e76f51", "breakout": "#000000", "text": "#e6e6e6", "grid": "#2a2a2a"}
+          "up": "#2a9d8f", "down": "#e76f51", "breakout": "#ffffff", "text": "#e6e6e6", "grid": "#2a2a2a"}
 
 
 def _api(method, **kw):
@@ -64,7 +64,7 @@ def _render(title, rows, lines, highlight=None, forming=None):
                                        facecolor=bg, edgecolor=fc, linewidth=1, linestyle="--"))
             continue
         if i == highlight:
-            # black body on a black background: outline it in white so it stays visible
+            # breakout / exit candle: white body with a white outline
             col, edge, wick = COLORS["breakout"], "#ffffff", "#ffffff"
         else:
             col = COLORS["up"] if cl >= o else COLORS["down"]
@@ -126,7 +126,7 @@ def _build(spec):
     if forming is not None:
         title = title + "  (last candle still forming)"
     try:
-        # the last finished candle is drawn black: the breakout candle on entry charts,
+        # the last finished candle is drawn white: the breakout candle on entry charts,
         # the stop / exit candle on close charts
         return _render(title, rows, lines, highlight=last_closed, forming=forming)
     except ImportError:

@@ -52,11 +52,12 @@ MAX_EXTENSION_PCT = float(os.environ.get("MAX_EXTENSION_PCT", "3.0"))   # entry 
 SWING_COUNT = 2            # market structure: compare the last 2 confirmed 1h swing highs / lows
 SWING_N = 2                # 1h swing high = higher than 2 bars on each side
 
-# ---------- 5m confirmation ----------
-EMA_FAST, EMA_SLOW = 12, 26   # trend EMAs (also the MACD 12/26 pair)
-OBV_EMA = 20                  # OBV must be on the right side of its 20-period EMA
-RSI_LO, RSI_HI = 55, 70    # RSI 55-70 and rising
-ADX_MIN = 20               # ADX(14) above 20, with +DI above -DI
+# ---------- 5m confirmation (set any value to 0 to turn that indicator OFF) ----------
+EMA_FAST, EMA_SLOW = 12, 26   # trend EMAs; 0 in either = EMA check off
+MACD_FAST, MACD_SLOW, MACD_SIGNAL = 12, 26, 9   # MACD; 0 in any = MACD check off
+OBV_EMA = 20                  # OBV vs its EMA; 0 = OBV check off
+RSI_LO, RSI_HI = 55, 70    # RSI band; both 0 = RSI off, one 0 = that bound ignored
+ADX_MIN = 20               # ADX(14) minimum with +DI above -DI; 0 = ADX off
 
 # ---------- risk / exits ----------
 TP_PCT = 1.00              # final take profit, +100% above entry
@@ -327,15 +328,6 @@ def market_structure_ok(k1h):
     return sh[-1] > sh[-2] and sl[-1] > sl[-2]
 
 
-def ema_1h_ok(k1h):
-    """1h trend: EMA 20 above EMA 50, close above EMA 20, EMA 20 rising."""
-    closes = [float(c[4]) for c in k1h]
-    e20, e50 = ema(closes, 20), ema(closes, 50)
-    if None in (e20[-1], e20[-2], e50[-1]):
-        return False
-    return e20[-1] > e50[-1] and closes[-1] > e20[-1] and e20[-1] > e20[-2]
-
-
 def adx_dmi(k, n=14):
     """Wilder ADX(14) with +DI / -DI on the given candles. Returns (adx, +di, -di) or None."""
     h = [float(c[2]) for c in k]
@@ -374,26 +366,39 @@ def adx_dmi(k, n=14):
 
 
 def buy_5m(k5):
-    """5m confirmation, all true right now: EMA 12 above EMA 26 and close above EMA 26,
-    RSI 55-70 and rising, MACD above its signal, ADX above 20 with +DI above -DI,
-    OBV above its EMA 20."""
+    """5m confirmation (long). Each indicator is checked only when its setting is not 0.
+    A setting of 0 turns that indicator off: EMA_FAST/EMA_SLOW (EMA trend), MACD_*, OBV_EMA,
+    ADX_MIN, and RSI (RSI_LO and RSI_HI both 0; a single 0 just drops that bound)."""
     closes = [float(c[4]) for c in k5]
-    ef, es = ema(closes, EMA_FAST), ema(closes, EMA_SLOW)
-    macd = [a - b for a, b in zip(ef, es) if a is not None and b is not None]
-    sig = ema(macd, 9)
-    rs = rsi_series(closes)
-    obv = obv_series(k5)
-    obv_e = ema(obv, OBV_EMA)
-    dmi = adx_dmi(k5)
-    if (len(rs) < 3 or None in (ef[-1], es[-1], rs[-1], rs[-2], obv_e[-1])
-            or not sig or sig[-1] is None or dmi is None):
-        return False
-    adx, pdi, mdi = dmi
-    return (ef[-1] > es[-1] and closes[-1] > es[-1]
-            and RSI_LO <= rs[-1] <= RSI_HI and rs[-1] > rs[-2]
-            and macd[-1] > sig[-1]
-            and adx > ADX_MIN and pdi > mdi
-            and obv[-1] > obv_e[-1])
+    if EMA_FAST and EMA_SLOW:
+        ef, es = ema(closes, EMA_FAST), ema(closes, EMA_SLOW)
+        if None in (ef[-1], es[-1]) or not (ef[-1] > es[-1] and closes[-1] > es[-1]):
+            return False
+    if MACD_FAST and MACD_SLOW and MACD_SIGNAL:
+        mf, ms = ema(closes, MACD_FAST), ema(closes, MACD_SLOW)
+        macd = [a - b for a, b in zip(mf, ms) if a is not None and b is not None]
+        sig = ema(macd, MACD_SIGNAL)
+        if not macd or not sig or sig[-1] is None or not (macd[-1] > sig[-1]):
+            return False
+    if RSI_LO or RSI_HI:
+        rs = rsi_series(closes)
+        if len(rs) < 3 or rs[-1] is None or rs[-2] is None:
+            return False
+        if (RSI_LO and rs[-1] < RSI_LO) or (RSI_HI and rs[-1] > RSI_HI) or not (rs[-1] > rs[-2]):
+            return False
+    if ADX_MIN:
+        dmi = adx_dmi(k5)
+        if dmi is None:
+            return False
+        adx, pdi, mdi = dmi
+        if not (adx > ADX_MIN and pdi > mdi):
+            return False
+    if OBV_EMA:
+        obv = obv_series(k5)
+        obv_e = ema(obv, OBV_EMA)
+        if obv_e[-1] is None or not (obv[-1] > obv_e[-1]):
+            return False
+    return True
 
 
 def btc_check():
@@ -663,7 +668,7 @@ def scan():
             if not new_breakout(sym, k15, sig):
                 bump("dup")
                 return None
-            if not ema_1h_ok(closed_klines(sym, "1h", 100)):   # Step 2: 1h trend (EMA 20 > EMA 50, EMA 20 rising)
+            if not market_structure_ok(closed_klines(sym, "1h", 100)):   # Step 2: 1h market structure (higher high + higher low)
                 return None
             bump("structure")
             mark("structure", sym)
