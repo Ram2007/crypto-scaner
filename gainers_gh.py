@@ -723,6 +723,7 @@ def scan():
                 telegram(f"⚠️🟠 {sym}\n" + note.strip())
             else:
                 telegram(tg_msgs.entry("Gainers", sym, "long", close, stop, env=fx.ENV if LIVE else ""))
+chart.notify_with_chart(sym, "long", close, stop, lvl, f"{sym} LONG entry {close:g}")
         except Exception as e:
             print(sym, "error:", e, flush=True)
             if "already open" in str(e):
