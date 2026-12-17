@@ -11,6 +11,7 @@ import requests
 import botlog
 import market_data as md
 import tg_msgs
+import chart
 
 botlog.setup()
 
