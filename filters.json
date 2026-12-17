@@ -18,10 +18,10 @@
       "MAX_EXTENSION_PCT": 3.0
     },
     "5m": {
-      "OBV_EMA": 20,
-      "RSI_LO": 55,
-      "RSI_HI": 70,
-      "ADX_MIN": 20
+      "OBV_EMA": 0,
+      "RSI_LO": 0,
+      "RSI_HI": 0,
+      "ADX_MIN": 0
     },
     "trade": {
       "MAX_STOP_PCT": 5.0,
