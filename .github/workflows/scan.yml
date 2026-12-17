@@ -101,6 +101,7 @@ jobs:
           cp index.html site/
           cp manifest.json icon-512.png site/
           cp state.json state_short.json site/ 2>/dev/null || true
+          cp filters.json site/ 2>/dev/null || true
           touch site/.nojekyll
 
       # 4) Upload the Pages artifact (dashboard only). Named github-pages, as deploy-pages expects.
