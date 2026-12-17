@@ -1,12 +1,22 @@
-"""Pure trailing-stop maths (no network, no state): the 5% ladder used by both
+"""Pure trailing-stop maths (no network, no state): the stop-loss ladder used by both
 strategies, plus the stop-validity helpers behind the -2021 handling.
 
-Ladder (unchanged from the scanners):
-  gain >= +5%  -> stop at entry (breakeven)
-  gain >= +10% -> stop at +5%, +15% -> +10% ... capped by the take-profit.
+Stop-loss ladder:
+  gain < +5%          -> initial stop: breakout candle low/high, never looser than 5%
+  gain >= +5%         -> profit lock, updated about every 10 s:
+                         lock = gain - 5, so +5% = breakeven (entry), +6% = +1%,
+                         +10% = +5%, +50% = +45%
+  gain >= +100%       -> lock stays at +95%
 For shorts "gain" is the fall in price and the stop moves down.
+
+The gain is tracked in whole percent (a step is the gain level: 5, 6, 7, ... 100), so
+the stop moves on every full percent of gain.
 """
-LADDER_STEP = 5
+import math
+
+LADDER_STEP = 5            # gain % where the profit lock starts (breakeven)
+LOCK_OFFSET = 5            # lock = gain - LOCK_OFFSET
+LOCK_CAP = 95              # the lock stops rising here (reached at +100% gain)
 
 
 def is_long(side):
@@ -21,10 +31,15 @@ def gain_pct(side, ref, px):
 
 
 def ladder_step(gain, tp_pct=None):
-    """Highest completed ladder step for this gain (0 if below the first step).
-    No target is used, so the ladder is uncapped (tp_pct=None)."""
-    step = int((gain + 1e-9) // LADDER_STEP) * LADDER_STEP   # epsilon: 229.99999999 is 230
+    """Highest whole-percent gain reached (0 below +5%). The epsilon keeps 4.9999999 from
+    rounding down past a true 5.0. Stop moves on every full percent."""
+    step = max(0, math.floor(gain + 1e-9))
     return step if tp_pct is None else min(step, int(tp_pct * 100))
+
+
+def lock_pct(step):
+    """Profit locked in % of entry for a completed step (0 at breakeven, 95 from +100%)."""
+    return min(step, LADDER_STEP + LOCK_CAP) - LOCK_OFFSET
 
 
 def hard_stop(side, entry, max_loss):
@@ -33,13 +48,13 @@ def hard_stop(side, entry, max_loss):
 
 def ladder_stop(side, entry, step):
     """Stop price for a completed step (>= LADDER_STEP)."""
-    d = (step - LADDER_STEP) / 100
+    d = lock_pct(step) / 100
     return entry * (1 + d) if side == "long" else entry * (1 - d)
 
 
 def initial_stop(side, entry, max_loss, init_stop=None):
     """First stop: the breakout candle low (long) / high (short) when known and on the loss
-    side of the entry, but never looser than the max-loss hard stop."""
+    side of the entry, but never looser than the max-loss hard stop (5% from entry)."""
     hard = hard_stop(side, entry, max_loss)
     if not init_stop:
         return hard
@@ -69,7 +84,6 @@ def valid_vs_mark(side, trigger, mark):
 def clamp_to_mark(side, trigger, mark, buffer_pct, tick):
     """Tightest stop that can legally rest: `buffer_pct` beyond the mark, rounded
     away from the price to a whole tick. Never looser than the requested trigger."""
-    import math
     if side == "long":
         c = min(trigger, mark * (1 - buffer_pct / 100))
         return math.floor(c / tick) * tick

@@ -5,8 +5,8 @@ Runs independently of signal scanning. Every POLL seconds it
   2. reconciles them with its own state and with the scanners' state files
      (restart recovery: adopts positions it did not know, closes records of positions
      that no longer exist, removes stale orders),
-  3. reads the CURRENT Spot price (one request) and advances the 5% trailing ladder from
-     the current % change versus entry (no candles, no take-profit target),
+  3. reads the CURRENT Spot price (one request) and advances the profit-lock ladder (lock = gain - 5%,
+     moving every 1%) from the current % change versus entry (no candles, no take-profit target),
   4. replaces the resting stop (place new -> read back -> cancel old -> confirm one),
   5. applies the first-step "back beyond the breakout level" exit (LEVEL_EXIT mode).
 
@@ -56,8 +56,8 @@ STRATEGIES = {
 MAX_LOSS_PCT = 0.05        # the initial stop (breakout candle low/high) is never looser than 5%
 LADDER_STEP = trail.LADDER_STEP
 LOCK_AT = 5.0       # gain % where the stop starts locking profit
-LOCK_OFFSET = 5.0   # lock = gain - LOCK_OFFSET
-MAX_LADDER = 1000.0  # the lock stops rising above this gain
+LOCK_OFFSET = 5.0   # lock = gain - 5 (+5% = breakeven, +6% = +1%, ...)
+LOCK_CAP = trail.LOCK_CAP  # the lock stops rising at +95% (reached at +100% gain)
 LEVEL_TF_MS = 15 * 60 * 1000
 
 POLL = float(os.environ.get("POLL_SECONDS", "10"))
@@ -492,7 +492,8 @@ class StopManager:
             tr["stop_fail"] = 0
             self.mark_dirty()
             step = tr.get("notify_step") or 0
-            where = "breakeven (entry)" if step == LADDER_STEP else f"+{step - LADDER_STEP}%"
+            lock = trail.lock_pct(step)
+            where = "breakeven (entry)" if lock == 0 else f"+{lock}%"
             word = "SHORT " if tr["side"] == "short" else ""
             tag = STRATEGIES.get(tr.get("strategy"), (None, ""))[1]
             extra = ""

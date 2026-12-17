@@ -121,13 +121,14 @@ const tag=(s,st)=>`<span class="tag ${s}">${s.toUpperCase()}</span>`;
 // exact time with seconds (real clock time saved by the bots)
 const ts=ms=>ms?new Date(ms).toLocaleString([], {day:'numeric',month:'short',hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true}):'–';
 // stop loss and next stop move, worked out from the strategy rules
-// (5% hard stop, +5% ladder: every +5% in profit the stop moves up/down one step)
-const SL=0.05,LAD=5,TPL=1,TPS=0.95;
+// (5% hard stop; from +5% gain the profit lock = gain - 5, moving every 1%; lock caps at +95% from +100% gain)
+const SL=0.05,LAD=5,LCAP=95;
+function lk(n){return Math.min(n,LAD+LCAP)-LAD;}   // locked profit % for a completed step n
 function lv(t){const sh=t.side==='short',n=t.step||0,d=sh?-1:1;
-  const stop=n?t.entry*(1+d*(n-LAD)/100):(t.stop||t.entry*(1-d*SL));
-  const cap=Math.round((sh?TPS:TPL)*100),nx=n+LAD;
-  if(nx>cap)return {stop,n,nx:null};
-  return {stop,n,nx,trig:t.entry*(1+d*nx/100),ns:t.entry*(1+d*(nx-LAD)/100)};}
+  const stop=n?t.entry*(1+d*lk(n)/100):(t.stop||t.entry*(1-d*SL));
+  const nx=n?n+1:LAD;
+  if(n>=LAD+LCAP)return {stop,n,nx:null};            // lock is fixed from +100% on
+  return {stop,n,nx,trig:t.entry*(1+d*nx/100),ns:t.entry*(1+d*lk(nx)/100)};}
 const pcs=(a,b)=>sg((a/b-1)*100)+'%';
 let S={act:[],his:[],up:0,fn:[]},P={};
 async function getJ(u){try{const r=await fetch(u+'?t='+Date.now(),{cache:'no-store'});return r.ok?await r.json():null;}catch(e){return null;}}

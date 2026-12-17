@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import signal
 import sys
@@ -59,7 +60,8 @@ ADX_MIN = 20               # ADX(14) above 20, with -DI above +DI
 
 # ---------- risk / exits ----------
 TP_PCT = 0.95              # final take profit, 95% below entry (a short cannot gain 100%)
-LADDER_STEP = 5            # every +5% gain moves the stop down 5% (breakeven at +5%)
+LADDER_STEP = 5            # profit lock starts at +5% gain (breakeven at +5%)
+LOCK_CAP = 95             # lock = gain - 5, stops rising at +95% (reached at +100% gain)
 MAX_LOSS_PCT = 0.05        # hard stop: never lose more than 5% from entry
 MAX_STOP_PCT = float(os.environ.get("MAX_STOP_PCT", "5.0"))  # skip the trade if the initial stop is more than 5% from entry
 # first stop (until +5%): the +5% hard stop, or a 15m candle CLOSING above the
@@ -502,15 +504,16 @@ def manage(sym, t):
         finish(sym, t, "STOP HIT (breakout candle low)" if t["step"] == 0 else "TRAILING STOP HIT", t["stop"])
         return False
     gain = (px / t["entry"] - 1) * 100 if long_ else (t["entry"] - px) / t["entry"] * 100
-    step = int(gain // LADDER_STEP) * LADDER_STEP      # no target: uncapped
+    step = max(0, math.floor(gain + 1e-9))             # whole-percent gain: moves every 1%
     if step > t["step"] and step >= LADDER_STEP:
         t["step"] = step
-        d = (step - LADDER_STEP) / 100
+        lock = min(step, LADDER_STEP + LOCK_CAP) - LADDER_STEP   # +5% -> 0, +6% -> 1, ... +100% -> 95
+        d = lock / 100
         new_stop = t["entry"] * (1 + d) if long_ else t["entry"] * (1 - d)
         if (new_stop > t["stop"]) if long_ else (new_stop < t["stop"]):
             t["stop"] = new_stop
             touch()
-            where = "breakeven (entry)" if step == LADDER_STEP else f"+{step - LADDER_STEP}%"
+            where = "breakeven (entry)" if lock == 0 else f"+{lock}%"
             telegram(tg_msgs.sl_updated("Gainers", sym, "long" if long_ else "short", new_stop, step))
     return True
 
@@ -710,7 +713,7 @@ def scan():
                 telegram(f"⚠️🟠 {sym}\n" + note.strip())
             else:
                 telegram(tg_msgs.entry("Gainers", sym, "short", close, stop, env=fx.ENV if LIVE else ""))
-chart.notify_with_chart(sym, "short", close, stop, lvl, f"{sym} SHORT entry {close:g}")
+            chart.notify_with_chart(sym, "short", close, stop, lvl, f"{sym} SHORT entry {close:g}")
         except Exception as e:
             print(sym, "error:", e, flush=True)
             if "already open" in str(e):

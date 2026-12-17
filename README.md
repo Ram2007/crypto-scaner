@@ -35,6 +35,10 @@ Entry `🟢🚀 LONG` / `🔴📉 SHORT`, SL moves `🔄🟡`, closes `✅💰` 
 already-open `🔓🟠`, errors `🚨🔴`. Formatted in `tg_msgs.py`.
 
 ## Stop manager
-Every pass reads real positions and stops, advances the +5% ladder (+5% -> breakeven, +10% -> +5% ...),
-replaces the stop safely, and exits on a closed candle back through the breakout level in the first step.
+Every pass reads real positions and stops and checks the price about every 10 seconds.
+* **Entry to +5%:** the initial stop is the breakout candle low/high, capped at 5% from entry. Until +5%,
+  a 15m candle closing back through the breakout level closes the trade.
+* **+5% and above (profit lock):** lock = gain - 5%. +5% = breakeven, +6% = +1%, +7% = +2%, +10% = +5%,
+  +50% = +45%. From +100% the lock stays at +95%. The stop only ever moves in the trade's favour.
+The stop is replaced safely. No take-profit is placed (`USE_TARGET=1` restores it).
 No take-profit is placed (`USE_TARGET=1` restores it). `-2021` is handled by `STOP_2021_POLICY=clamp`.
