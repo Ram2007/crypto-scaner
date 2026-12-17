@@ -149,7 +149,7 @@ async function loadState(){
   LR=Math.max(0,...D.map(d=>(d&&(d.run_done||d.last_run))||0));
   S={act,his,up,fn:D.map(d=>d&&d.funnel)};
   $('upd').innerHTML=D.every(d=>!d)?'Cannot load state files':
-    'Last workflow run: '+(run?ts(run):'–')+'<br>Last trade change: '+(up?ts(up):'none yet')+'<br>Stop sync: '+(MG&&MG.updated?ts(MG.updated):'–');
+    'Last workflow run: '+(run?ts(run):'–')+'<br>Last trade change: '+(up?ts(up):'none yet');
 }
 const SPOT='https://data-api.binance.vision/api/v3/';   // Spot market data (the Futures price API is blocked from many regions)
 const MULT=[['1000000',1e6],['1M',1e6],['10000',1e4],['1000',1e3]];   // 1000PEPEUSDT trades 1000 PEPE
@@ -246,14 +246,14 @@ function exportHist(){
 let BTC=null;
 async function loadBtc(){BTC=null;try{const r=await fetch(SPOT+'klines?symbol=BTCUSDT&interval=1h&limit=8');const k=await r.json();const now=Date.now();const c=k.filter(x=>x[6]<now).map(x=>+x[4]);if(c.length>=5)BTC={h1:(c[c.length-1]/c[c.length-2]-1)*100,h4:(c[c.length-1]/c[c.length-5]-1)*100};}catch(e){}}
 function renderBtc(){[['b1','h1'],['b4','h4']].forEach(([id,k])=>{const v=BTC?BTC[k]:null;$(id).textContent=mk(v==null?'–':sg(v)+' %');$(id).className='big '+(v==null?'':cl(v));});}
-// Countdown starts when a scan run finishes (run_done in the state files), not on page load or refresh.
-// Scans run every 15 minutes, so the dashboard reloads 60 s after each run ends.
-const POST_RUN=60000, RUN_GAP=15*60000;
+// The 60 s countdown is phase-locked to the end of each scan run (run_done in the state files),
+// so the dashboard reloads 60 s, 120 s, ... after the run ends, not 60 s after page load or refresh.
+const PERIOD=60000;
 let LR=0, TGT=0;                                   // LR: last run end (ms), TGT: next reload (ms)
-function nextTarget(now){if(!LR)return now+POST_RUN;let t=LR+POST_RUN;while(t<=now)t+=RUN_GAP;return t;}
+function nextTarget(now){if(!LR)return now+PERIOD;let t=LR+PERIOD;if(t<=now)t+=Math.floor((now-t)/PERIOD+1)*PERIOD;return t;}
 function tickCd(){const now=Date.now();if(!TGT)TGT=nextTarget(now);
   if(now>=TGT){TGT=nextTarget(now);refresh();return;}
-  $('cdown').textContent='Refresh in '+Math.ceil((TGT-now)/1000)+'s';}
+  $('cdown').textContent='Refresh in '+Math.ceil((TGT-now)/1000)+'s'+(MG&&MG.updated?' · stops '+ts(MG.updated):'');}
 setInterval(tickCd,1000);
 async function refresh(){
   $('upd').textContent='Loading…';
