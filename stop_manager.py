@@ -55,6 +55,9 @@ STRATEGIES = {
 # risk parameters, identical to the strategy files
 MAX_LOSS_PCT = 0.05        # the initial stop (breakout candle low/high) is never looser than 5%
 LADDER_STEP = trail.LADDER_STEP
+LOCK_AT = 5.0       # gain % where the stop starts locking profit
+LOCK_OFFSET = 5.0   # lock = gain - LOCK_OFFSET
+MAX_LADDER = 1000.0  # the lock stops rising above this gain
 LEVEL_TF_MS = 15 * 60 * 1000
 
 POLL = float(os.environ.get("POLL_SECONDS", "10"))
