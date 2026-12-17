@@ -65,8 +65,8 @@ MAX_STOP_PCT = float(os.environ.get("MAX_STOP_PCT", "5.0"))  # skip the trade if
 # breakdown level, whichever comes first
 
 # ---------- BTC filter (closed 1h candles only) ----------
-BTC_RISE_4H = 1.5          # no new shorts if BTC is up more than this % over 4 hours
-BTC_RISE_1H = 1.0          # no new shorts if BTC is up more than this % over 1 hour
+BTC_RISE_4H = 2.5          # no new shorts if BTC is up more than this % over 4 hours
+BTC_RISE_1H = 2.0          # no new shorts if BTC is up more than this % over 1 hour
 
 # ---------- position sizing ----------
 TRADE_USD = 200             # position size, USDT notional
