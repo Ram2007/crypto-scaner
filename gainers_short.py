@@ -84,6 +84,7 @@ ORDER_BUDGET = 0          # seconds; 0 = no limit, every signal always gets its 
 STATE_FILE = "state_short.json"
 SIDE = "short"
 RUN_START = int(time.time() * 1000)     # saved as "last_run" for the dashboard
+RUN_DONE = None                          # set once the run has finished; dashboard counts from it
 DEADLINE = RUN_START / 1000 + SCAN_BUDGET if SCAN_BUDGET else float("inf")
 
 _MGR = {"done": False, "alive": None, "state": {"trades": {}, "closed": {}}}
@@ -105,9 +106,14 @@ WRAPPED = {
 
 TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+import tg_dedupe
+import run_guard
 
 
 def telegram(text):
+    if tg_dedupe.duplicate(text):
+        print("Telegram: identical message sent recently, skipped", flush=True)
+        return
     try:
         r = requests.post(
             f"https://api.telegram.org/bot{TOKEN}/sendMessage",
@@ -169,7 +175,7 @@ def save():
     with open(STATE_FILE, "w") as f:
         json.dump({"active": active, "alerted": alerted[-500:], "used": dict(list(used.items())[-300:]),
                    "history": history[-300:], "updated": updated,
-                   "last_run": RUN_START, "funnel": funnel}, f)
+                   "last_run": RUN_START, "run_done": RUN_DONE, "funnel": funnel}, f)
 
 
 def _on_term(*_):
@@ -387,7 +393,8 @@ def btc_check():
 def finish(sym, t, msg, px):
     pct = (t["entry"] - px) / t["entry"] * 100      # short: profit when price falls
     pnl = (t["entry"] - px) * t["qty"]
-    telegram(tg_msgs.closed("Gainers", sym, "short", msg, t["entry"], px, pct, pnl))
+    text = tg_msgs.closed("Gainers", sym, "short", msg, t["entry"], px, pct, pnl)
+    chart.announce(text, ("closed", sym, "short", t["entry"], px))
     history.append({"sym": sym, "msg": "SHORT " + msg, "entry": t["entry"],
                     "exit": px, "pct": round(pct, 3), "pnl": round(pnl, 3),
                     "opened": t.get("opened"), "closed": int(time.time() * 1000)})
@@ -406,7 +413,9 @@ def finish_real(sym, t, msg, notify=True):
         px, pnl = t["stop"], 0.0
     pct = (t["entry"] - px) / t["entry"] * 100
     msg = "SHORT " + msg
-    _tg(tg_msgs.closed("Gainers", sym, "short", msg, t["entry"], px, pct, pnl, env=fx.ENV))
+    text = tg_msgs.closed("Gainers", sym, "short", msg, t["entry"], px, pct, pnl, env=fx.ENV)
+    if notify:
+        chart.announce(text, ("closed", sym, "short", t["entry"], px))
     history.append({"sym": sym, "msg": msg, "entry": t["entry"], "exit": px,
                     "pct": round(pct, 3), "pnl": round(pnl, 3),
                     "opened": t.get("opened"), "closed": int(time.time() * 1000)})
@@ -712,13 +721,17 @@ def scan():
             if note.startswith("\nORDER NOT PLACED"):
                 telegram(f"⚠️🟠 {sym}\n" + note.strip())
             else:
-                telegram(tg_msgs.entry("Gainers", sym, "short", close, stop, env=fx.ENV if LIVE else ""))
-            chart.notify_with_chart(sym, "short", close, stop, lvl, f"{sym} SHORT entry {close:g}")
+                chart.announce(tg_msgs.entry("Gainers", sym, "short", close, stop, env=fx.ENV if LIVE else ""),
+                               ("entry", sym, "short", close, stop, lvl))
         except Exception as e:
             print(sym, "error:", e, flush=True)
             if "already open" in str(e):
                 telegram(tg_msgs.already_open("Gainers", sym))
 
+
+if run_guard.too_soon(["state.json", "state_short.json"]):
+    print("another scan finished less than %d s ago: duplicate trigger, skipped" % run_guard.MIN_RUN_GAP, flush=True)
+    raise SystemExit(0)
 
 try:
     scan()
@@ -727,6 +740,7 @@ except Exception as e:
         DATA_FAIL.append(f"Spot unavailable: {e}")
     print("scan error:", type(e).__name__, e, flush=True)
     telegram(f"🚨🔴 Scanner error: {e}")
+RUN_DONE = int(time.time() * 1000)
 save()
 print(f"done in {time.time() - RUN_START / 1000:.1f}s", flush=True)
 if DATA_FAIL:

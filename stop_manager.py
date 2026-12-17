@@ -339,7 +339,8 @@ class StopManager:
         pct = trail.gain_pct(side, tr["entry"], px)
         tag = STRATEGIES.get(tr.get("strategy"), (None, ""))[1]
         word = "SHORT " if side == "short" else ""
-        self.notify(tg_msgs.closed(LABELS.get(tr.get("strategy"), ""), sym, side, msg, tr["entry"], px, pct, pnl, env=fx.ENV))
+        text = tg_msgs.closed(LABELS.get(tr.get("strategy"), ""), sym, side, msg, tr["entry"], px, pct, pnl, env=fx.ENV)
+        chart.announce(text, ("closed", sym, side, tr["entry"], px))
         self.state["closed"][f"{sym}|{tr.get('opened')}"] = {
             "sym": sym, "side": side, "msg": msg, "entry": tr["entry"], "exit": px,
             "pct": round(pct, 3), "pnl": round(pnl, 3), "opened": tr.get("opened"),
@@ -558,7 +559,14 @@ class StopManager:
 
 # ===================================================================== telegram
 
+import chart
+import tg_dedupe
+
+
 def telegram(text):
+    if tg_dedupe.duplicate(text):
+        print("Telegram: identical message sent recently, skipped", flush=True)
+        return
     token, chat = os.environ.get("TELEGRAM_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     if not (token and chat):
         log.info("telegram (not configured): %s", text.replace("\n", " | "))
