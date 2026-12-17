@@ -42,8 +42,41 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 :root[data-layout=grid] #open .row.s,:root[data-layout=grid] #hist .row.s{flex-wrap:wrap;gap:2px 8px}
 :root[data-layout=focus] #mkt{display:none}
 #fun td:nth-child(3){border-left:1px solid var(--b)}
-</style></head><body>
-<div class="top"><h1>Gainers Monitor</h1><span style="display:inline-flex;gap:8px">
+</style><style>
+#flt{position:fixed;top:0;left:0;bottom:0;width:min(84vw,340px);background:var(--card);border-right:1px solid var(--b);transform:translateX(-105%);transition:transform .2s ease;z-index:30;overflow-y:auto;padding:12px 0 24px;--sel:#263241}
+@media(prefers-color-scheme:light){#flt{--sel:#e6eef8}}
+#flt.open{transform:none}
+#fltScrim{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;z-index:25}
+#fltScrim.open{display:block}
+#flt .fx-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 18px 10px}
+#flt .fx-head b{font-size:16px}
+#flt .fx-close{background:none;border:none;color:var(--tx);font-size:22px;line-height:1;cursor:pointer;padding:4px 8px}
+#flt .fx-run{font-size:12px;color:var(--mu);padding:0 18px 10px;display:block}
+#flt .fx-tabs{display:flex;flex-direction:column;gap:2px;padding-right:12px}
+#flt .fx-tab{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;padding:12px 18px;border:none;border-radius:0 24px 24px 0;background:none;color:var(--tx);cursor:pointer;font:inherit;text-align:left}
+#flt .fx-tab.on{background:var(--sel);font-weight:600}
+#flt .fx-badge{font-size:12px;padding:2px 9px;border-radius:12px;background:var(--b)}
+#flt .fx-badge.g{background:#2ecc7133}
+#flt .fx-seg{display:flex;gap:6px;margin:12px 18px}
+#flt .fx-seg button{flex:1;font:inherit;color:var(--tx);background:none;border:1px solid var(--b);border-radius:8px;padding:6px 10px;cursor:pointer}
+#flt .fx-seg button.on{background:var(--sel);font-weight:600}
+#flt #fx-panel{padding:0 14px}
+#flt .fx-card{border:1px solid var(--b);border-radius:10px;padding:12px;margin-top:10px}
+#flt .fx-card h2{font-size:15px;margin:0 0 6px}
+#flt .fx-mu{color:var(--mu);font-size:13px}
+#flt .fx-row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--b)}
+#flt .fx-row:first-of-type{border-top:0}
+#flt .fx-v{font-variant-numeric:tabular-nums;font-weight:600}
+#flt .fx-ok{color:var(--g)}
+#flt .fx-bad{color:var(--r)}
+#flt .fx-chips{display:flex;flex-wrap:wrap;gap:6px}
+#flt .fx-chip{font-size:12px;padding:3px 8px;border:1px solid var(--b);border-radius:12px}
+#flt ul{margin:8px 0 0;padding-left:18px}
+#flt li{margin:4px 0;font-size:14px}
+#fltBtn{position:fixed;top:10px;left:10px;z-index:20;background:var(--card);color:var(--tx);border:1px solid var(--b);border-radius:8px;width:40px;height:40px;font-size:20px;line-height:1;cursor:pointer}
+</style>
+</head><body>
+<div class="top"><span style="display:inline-flex;gap:8px;margin-left:auto">
 <button onclick="togSet()" aria-label="Settings" style="padding:8px 10px;display:inline-flex"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 <button onclick="exportHist()" aria-label="Export trade history" title="Export trade history (CSV)" style="padding:8px 10px;display:inline-flex"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
 <button onclick="refresh()" aria-label="Refresh" style="padding:8px 10px;display:inline-flex"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
@@ -71,7 +104,122 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <div id="subtabs" style="display:none;gap:8px;margin:0 0 10px"></div>
 <div id="open"></div>
 <div id="hist"></div>
+<button id="fltBtn" onclick="FLT.toggle()" aria-label="Open coin filters">☰</button>
+<div id="fltScrim" onclick="FLT.close()"></div>
+<section id="flt" aria-label="Coin filters">
+  <div class="fx-head"><b>Coin filters</b><button class="fx-close" onclick="FLT.close()" aria-label="Close">×</button></div>
+  <span class="fx-run" id="fx-run"></span>
+  <nav class="fx-tabs" id="fx-tabs"></nav>
+  <div class="fx-seg">
+    <button id="fsL" class="on" onclick="FLT.setSide('long')">Long</button>
+    <button id="fsS" onclick="FLT.setSide('short')">Short</button>
+  </div>
+  <div id="fx-panel"></div>
+</section>
 <script>
+(function(){
+const SRC={long:'state.json',short:'state_short.json'};
+let SIDE='long', F={long:{},short:{}}, SEL='15m';
+const $=id=>document.getElementById(id);
+const n=v=>(v==null||isNaN(v))?0:+v;
+
+// Stages in the order the scanner applies them. "count" is coins that passed that stage.
+const NM=(f,k)=>(f&&f.names&&f.names[k])||[];
+const stages=side=>allStages(side).filter(s=>['15m','1h','5m'].includes(s.id));
+const chipCard=(t,a)=>(a&&a.length)?`<div class="fx-card"><h2>${t} (${a.length})</h2><div class="fx-chips">${a.map(x=>`<span class="fx-chip">${String(x).replace(/[<>&]/g,'')}</span>`).join('')}</div></div>`:'';
+function allStages(side){
+  const f=F[side], s=side==='long';
+  const movers=n(f.movers), nofut=n(f.no_futures), total=n(f.total);
+  const bo=n(f.breakout), dup=n(f.dup), ext=n(f.extended), str=n(f.structure), m5=n(f.m5);
+  const btc=f.btc||'–';
+  return [
+    {id:'market',name:'Markets',pass:movers,coins:NM(f,'movers'),
+     rejected:[['Outside volume band',Math.max(0,total-movers-nofut)],['No Futures market',nofut]],dropped:NM(f,'no_futures'),
+     rules:[
+       'Coin 24h quote volume between 0.1% and 5% of BTCUSDT 24h volume'+(f.btc_vol?` (BTC 24h ${(f.btc_vol/1e6).toFixed(0)}M USDT)`:''),
+       s?'24h price change: no limit':'24h price drop: no limit',
+       'Must have a Futures market (no Futures match = skipped)']},
+    {id:'btc',name:'BTC filter',pass:btc==='ok'?1:0,
+     status:btc==='ok'?'Passing':btc==='blocked'?'Blocked – no new '+(s?'longs':'shorts'):btc==='nodata'?'No BTC data':'–',
+     rules:s?['No new longs if BTC is down more than 2.5% over 4 hours',
+              'No new longs if BTC is down more than 2.0% over 1 hour',
+              'Uses closed 1h candles only']
+            :['No new shorts if BTC is up more than 2.5% over 4 hours',
+              'No new shorts if BTC is up more than 2.0% over 1 hour',
+              'Uses closed 1h candles only']},
+    {id:'15m',name:'15 mins',pass:bo,coins:NM(f,'breakout'),
+     rejected:[['Duplicate / retest (same level already traded)',dup],['Extended beyond 3%',ext]],
+     rules:s?['Latest closed 15m candle closes above the highest high of the previous 50 candles',
+              'At least 50% of the candle body above the breakout level',
+              'Upper wick at most 25% of the candle range',
+              'Volume above 1.25× the average of the previous 20 candles',
+              'Close at most 3% above the breakout level']
+            :['Latest closed 15m candle closes below the lowest low of the previous 50 candles',
+              'At least 50% of the candle body below the breakdown level',
+              'Lower wick at most 25% of the candle range',
+              'Volume above 1.5× the average of the previous 20 candles',
+              'Close at most 3% below the breakdown level']},
+    {id:'1h',name:'1 hour',pass:str,coins:NM(f,'structure'),
+     rejected:[['Trend not confirmed on 1h',Math.max(0,bo-dup-str)]],
+     rules:s?['EMA 20 above EMA 50',
+              'Close above EMA 20, and EMA 20 rising',
+              '1h market structure (last 2 swing highs/lows)']
+            :['EMA 20 below EMA 50',
+              'Close below EMA 20, and EMA 20 falling',
+              '1h market structure (last 2 swing highs/lows)']},
+    {id:'5m',name:'5 mins',pass:m5,coins:NM(f,'m5'),
+     rejected:[['Confirmation not met',Math.max(0,str-m5)]],
+     rules:s?['EMA 12 above EMA 26, close above EMA 26',
+              'RSI between 55 and 70 and rising',
+              'MACD above its signal line',
+              'ADX above 20 with +DI above −DI',
+              'OBV above its 20-period EMA']
+            :['EMA 12 below EMA 26, close below EMA 26',
+              'RSI between 30 and 45 and falling',
+              'MACD below its signal line',
+              'ADX above 20 with −DI above +DI',
+              'OBV below its 20-period EMA']},
+  ];
+}
+
+const SIDEBAR=['15m','1h','5m'];          // the items shown in the sidebar
+function tabs(){
+  const st=stages(SIDE).filter(x=>SIDEBAR.includes(x.id));
+  $('fx-tabs').innerHTML=st.map(s=>{
+    const cls=s.pass>0?'g':'';
+    return `<button class="fx-tab ${s.id===SEL?'on':''}" onclick="FLT.pick('${s.id}')">${s.name} <span class="fx-badge ${cls}">${s.pass}</span></button>`;
+  }).join('');
+}
+
+function panel(){
+  const s=stages(SIDE).find(x=>x.id===SEL);
+  const side=SIDE==='long'?'Long':'Short';
+  let h=`<div class="fx-card"><h2>${s.name} · ${side}</h2>`;
+  if(s.status) h+=`<div class="fx-mu">${s.status}</div>`;
+  h+=`<div class="fx-row"><span>Passed</span><span class="fx-v ${s.pass>0?'fx-ok':''}">${s.pass}</span></div>`;
+  (s.rejected||[]).forEach(([k,v])=>{h+=`<div class="fx-row"><span>${k}</span><span class="fx-v ${v>0?'fx-bad':''}">${v}</span></div>`;});
+  h+='</div>'+chipCard('Passed coins',s.coins);
+  $('fx-panel').innerHTML=h;
+}
+
+function render(){ tabs(); panel(); }
+function pick(id){SEL=id;render();}
+function setSide(s){SIDE=s;$('fsL').classList.toggle('on',s==='long');$('fsS').classList.toggle('on',s==='short');render();}
+
+async function load(){
+  for(const side of ['long','short']){
+    try{const r=await fetch(SRC[side]+'?t='+Date.now(),{cache:'no-store'});const d=await r.json();F[side]=d.funnel||{};}catch(e){F[side]={};}
+  }
+  const run=F[SIDE].run;
+  $('fx-run').textContent='Counts from the last scan'+(run?' ('+new Date(run).toLocaleString()+')':'')+'. Rules shown are the values in the scanner code.';
+  render();
+}
+function open(){$('flt').classList.add('open');$('fltScrim').classList.add('open');}
+function close(){$('flt').classList.remove('open');$('fltScrim').classList.remove('open');}
+function toggle(){$('flt').classList.contains('open')?close():open();}
+window.FLT={pick,setSide,load,open,close,toggle};
+})();
+
 const $=id=>document.getElementById(id);
 const THEMES=['auto','dark','light','midnight','terminal','sunset','paper'];
 function setTheme(x){
@@ -260,6 +408,7 @@ async function refresh(){
   try{await loadState();await loadPrices();}catch(e){$('upd').textContent='Cannot load state files';}
   await loadBtc();
   render();renderBtc();
+  if(window.FLT)FLT.load();
   TGT=nextTarget(Date.now());
 }
 refresh();
