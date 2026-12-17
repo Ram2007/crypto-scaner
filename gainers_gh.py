@@ -53,10 +53,10 @@ SWING_COUNT = 2            # market structure: compare the last 2 confirmed 1h s
 SWING_N = 2                # 1h swing high = higher than 2 bars on each side
 
 # ---------- 5m confirmation ----------
-EMA_FAST, EMA_SLOW = 12, 26   # trend EMAs (also the MACD 12/26 pair)
-OBV_EMA = 20                  # OBV must be on the right side of its 20-period EMA
-RSI_LO, RSI_HI = 55, 70    # RSI 55-70 and rising
-ADX_MIN = 20               # ADX(14) above 20, with +DI above -DI
+EMA_FAST, EMA_SLOW = 0, 0   # trend EMAs (also the MACD 12/26 pair)
+OBV_EMA = 0                  # OBV must be on the right side of its 20-period EMA
+RSI_LO, RSI_HI = 0, 0    # RSI 55-70 and rising
+ADX_MIN = 0               # ADX(14) above 20, with +DI above -DI
 
 # ---------- risk / exits ----------
 TP_PCT = 1.00              # final take profit, +100% above entry
