@@ -115,6 +115,7 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
     <button id="fsS" onclick="FLT.setSide('short')">Short</button>
   </div>
   <div id="fx-panel"></div>
+  <div id="fx-settings"></div>
 </section>
 <script>
 (function(){
@@ -124,9 +125,13 @@ const $=id=>document.getElementById(id);
 const n=v=>(v==null||isNaN(v))?0:+v;
 
 // Stages in the order the scanner applies them. "count" is coins that passed that stage.
-const NM=(f,k)=>(f&&f.names&&f.names[k])||[];
+const NM=(f,k)=>(f&&f.names)?(f.names[k]||[]):null;     // null = this scan did not save names yet
 const stages=side=>allStages(side).filter(s=>['15m','1h','5m'].includes(s.id));
-const chipCard=(t,a)=>(a&&a.length)?`<div class="fx-card"><h2>${t} (${a.length})</h2><div class="fx-chips">${a.map(x=>`<span class="fx-chip">${String(x).replace(/[<>&]/g,'')}</span>`).join('')}</div></div>`:'';
+const chipCard=(t,a)=>{
+  if(a===null)return `<div class="fx-card"><h2>${t}</h2><div class="fx-mu">Coin list appears after the next scan with the updated scanner.</div></div>`;
+  if(!a.length)return `<div class="fx-card"><h2>${t} (0)</h2><div class="fx-mu">No coins passed this stage in the last scan.</div></div>`;
+  return `<div class="fx-card"><h2>${t} (${a.length})</h2><div class="fx-chips">${a.map(x=>`<span class="fx-chip">${String(x).replace(/[<>&]/g,'')}</span>`).join('')}</div></div>`;
+};
 function allStages(side){
   const f=F[side], s=side==='long';
   const movers=n(f.movers), nofut=n(f.no_futures), total=n(f.total);
@@ -202,7 +207,26 @@ function panel(){
   $('fx-panel').innerHTML=h;
 }
 
-function render(){ tabs(); panel(); }
+// Read-only view of filters.json. Changes are made on GitHub (only the repo owner can commit).
+// Set REPO to your repository, e.g. "yourname/crypto-scaner".
+const REPO='OWNER/REPO';
+let FILE=null;
+async function loadSettings(){try{const r=await fetch('filters.json?t='+Date.now(),{cache:'no-store'});FILE=r.ok?await r.json():null;}catch(e){FILE=null;}}
+function renderSettings(){
+  const file=FILE&&FILE[SIDE]?FILE[SIDE]:null, used=(F[SIDE]&&F[SIDE].settings)||null;
+  const side=SIDE==='long'?'Long':'Short';
+  let h=`<div class="fx-card"><h2>Filter settings · ${side}</h2>`;
+  if(!file) h+='<div class="fx-mu">filters.json not found: the scanner defaults are used.</div>';
+  else Object.keys(file).forEach(k=>{
+    const fv=file[k], uv=used?used[k]:undefined, diff=uv!==undefined&&uv!==fv;
+    h+=`<div class="fx-row"><span>${String(k).replace(/[<>&]/g,'')}</span><span class="fx-v">${String(fv).replace(/[<>&]/g,'')}${diff?` <span class="fx-bad">(in use: ${String(uv).replace(/[<>&]/g,'')})</span>`:''}</span></div>`;
+  });
+  const link=REPO.startsWith('OWNER')?'Set REPO in index.html to link to the file.'
+    :`<a href="https://github.com/${REPO}/edit/main/filters.json" target="_blank" rel="noopener">Edit filters.json on GitHub</a>`;
+  h+=`<div class="fx-mu" style="margin-top:8px">${link}</div></div>`;
+  $('fx-settings').innerHTML=h;
+}
+function render(){ tabs(); panel(); renderSettings(); }
 function pick(id){SEL=id;render();}
 function setSide(s){SIDE=s;$('fsL').classList.toggle('on',s==='long');$('fsS').classList.toggle('on',s==='short');render();}
 
@@ -210,8 +234,9 @@ async function load(){
   for(const side of ['long','short']){
     try{const r=await fetch(SRC[side]+'?t='+Date.now(),{cache:'no-store'});const d=await r.json();F[side]=d.funnel||{};}catch(e){F[side]={};}
   }
+  await loadSettings();
   const run=F[SIDE].run;
-  $('fx-run').textContent='Counts from the last scan'+(run?' ('+new Date(run).toLocaleString()+')':'')+'. Rules shown are the values in the scanner code.';
+  $('fx-run').textContent='Counts from the last scan'+(run?' ('+new Date(run).toLocaleString()+')':'');
   render();
 }
 function open(){$('flt').classList.add('open');$('fltScrim').classList.add('open');}

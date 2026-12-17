@@ -75,6 +75,9 @@ BTC_DROP_1H = 2.0          # no new entries if BTC is down more than this % over
 TRADE_USD = 200             # position size, USDT notional
 MARGIN_USD = 10             # margin for every trade (200 / 20x)
 MAX_OPEN = 10              # open trades at a time
+import filters_cfg                              # filter values from filters.json (edit on GitHub)
+globals().update(filters_cfg.load("long", globals()))
+FILTERS_USED = filters_cfg.snapshot("long", globals())   # what this scan actually used
 
 # ---------- speed ----------
 WORKERS = 16               # parallel Binance data requests
@@ -627,6 +630,7 @@ def scan():
     funnel.setdefault("names", {})
     funnel["names"]["movers"] = [s for s, _, _ in cands]
     funnel["names"]["no_futures"] = dropped
+    funnel["settings"] = FILTERS_USED
     funnel.update(run=RUN_START, total=total, movers=len(cands), btc="ok", breakout=0,
                   dup=0, retest=0, extended=0, structure=0, m5=0, entered=0, failed=0, late=0)
     funnel["no_futures"] = no_fut
