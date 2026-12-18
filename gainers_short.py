@@ -586,7 +586,7 @@ def manage(sym, t):
             finish(sym, t, "STOP HIT (breakdown candle high)" if t["step"] == 0
                    else "TRAILING STOP HIT", t["stop"])
             return False
-        if t["step"] == 0 and cl > t["level"]:  # or a candle CLOSE above the level
+        if t["step"] == 0 and t.get("level") is not None and cl > t["level"]:  # or a candle CLOSE above the level
             finish(sym, t, "STOP: closed back above breakdown level", cl)
             return False
 
@@ -615,6 +615,38 @@ def manage(sym, t):
     return True
 
 
+def adopt_untracked():
+    """Positions on the exchange for this side that no state entry tracks (the record of a
+    filled entry was lost). Each is adopted with its exchange stop so the stop and the profit
+    ladder manage it, or closed if it has no stop. Runs once per scan."""
+    if not (LIVE and fx):
+        return
+    try:
+        orphans = fx.untracked_positions("short", set(active))
+    except Exception as e:  # noqa: BLE001
+        print("reconcile skipped:", e, flush=True)
+        return
+    for pos in orphans:
+        sym = pos["symbol"]
+        try:
+            live = fx.recover_position(sym, "short", TP_PCT, MAX_LOSS_PCT)
+        except Exception as e:  # noqa: BLE001
+            print(sym, "adopt failed:", e, flush=True)
+            continue
+        if live is None:
+            continue
+        active[sym] = {
+            "entry": live["entry"], "stop": live["stop"], "level": None,
+            "risk": live["stop"] - live["entry"], "tp_px": live["tp"], "qty": live["qty"],
+            "ref_entry": live["entry"], "last": int(time.time() * 1000), "opened": int(time.time() * 1000),
+            "side": "short", "step": 0, "live": live, "init_stop": live["stop"],
+        }
+        telegram(f"⚠️ {sym} ADOPTED: a short position on the exchange had no record. "
+                 f"Now tracked, stop {p(live['stop'])}")
+    if orphans:
+        save()
+
+
 def scan():
     def _manage(sym):
         try:
@@ -628,6 +660,7 @@ def scan():
     f_btc = bg.submit(btc_check)
     f_tick = bg.submit(md.ticker_24h)
 
+    adopt_untracked()
     if active:                                # manage open trades first, in parallel
         with ThreadPoolExecutor(min(WORKERS, len(active))) as ex:
             done = list(ex.map(_manage, list(active)))
@@ -827,6 +860,16 @@ def scan():
                                  f"{live['lev']}x - the position may be liquidated first")
                 except Exception as e:
                     note = f"\nORDER NOT PLACED\n{e}"
+            if LIVE and live is None:          # the call raised: the entry may still have filled
+                try:
+                    live = fx.recover_position(sym, "short", TP_PCT, MAX_LOSS_PCT)
+                except Exception as e:         # noqa: BLE001
+                    print(sym, "recover failed:", e, flush=True)
+                    live = None
+                if live is not None:
+                    close, stop, tp, qty = live["entry"], live["stop"], live["tp"], live["qty"]
+                    risk = stop - close
+                    note = "\nRECOVERED: the entry had filled on the exchange, now tracked"
             active[sym] = {
                 "entry": close, "stop": stop, "level": lvl,
                 "tp_px": tp, "qty": qty, "ref_entry": ref_entry, "last": k15[-1][0],

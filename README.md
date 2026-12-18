@@ -85,3 +85,9 @@ Set in `filters.json`, group `"pattern"` (also the dashboard's Settings panel an
 
 ### Run time
 `bench_patterns.py` measures the added CPU time: about 0.15 ms per coin screened when the pattern switches are on, and zero when both are off. Network time is unchanged by these changes: the pattern check works on candles the scanner has already downloaded.
+
+## Lost-record recovery (live trading)
+* If the order call raises after the entry may have filled, the scanner asks the exchange for a position on that side.
+  A position with a stop order is tracked with that stop. A position with no stop is closed again. No position means the order is not tracked, as before.
+* At the start of every scan, each scanner adopts any position on the exchange for its side that is not in its state file, using the same rules. The adopted trade is announced in Telegram as ADOPTED.
+  Adopted trades have no breakout level, so the level exit is skipped for them. Their stop and profit ladder still apply, and they are checked from the scan time onward, never against older candles.

@@ -311,6 +311,7 @@ def positions(sym=None):
         out.append({"symbol": r["symbol"], "amt": amt, "qty": abs(amt),
                     "side": "long" if amt > 0 else "short",
                     "entry": float(r.get("entryPrice", 0) or 0),
+                    "lev": int(float(r.get("leverage", 0) or 0)),
                     "mark": float(r.get("markPrice", 0) or 0),
                     "liq": liq if liq > 0 else None})
     return out
@@ -845,6 +846,52 @@ def _open_trade_unlocked(sym, side, usd, loss_pct, tp_pct, key=None, price_hint=
                 "stop": stop, "tp": tp, "sl_id": sl_id, "tp_id": tp_id, "t0": t0,
                 "lev": lev, "liq": liq, "stop_beyond_liq": beyond,
                 "usd": float(filled) * entry, "margin": float(filled) * entry / lev}
+
+
+# ---------------------------------------------------------------- recovery
+# A position can exist on the exchange without a record in the bot's state: the entry order
+# filled, but the call then raised before the trade was saved. These helpers find such
+# positions so the scanner can adopt them (with their stop) or close them.
+
+def exchange_position(sym, side):
+    """The open position on sym for this side, or None."""
+    for p in positions(sym):
+        if p["side"] == side:
+            return p
+    return None
+
+
+def untracked_positions(side, tracked):
+    """Open positions for this side whose symbol is not in `tracked` (a set of symbols)."""
+    return [p for p in positions() if p["side"] == side and p["symbol"] not in tracked]
+
+
+def recover_position(sym, side, tp_pct, loss_pct):
+    """Find a position the bot has no record of and return it in the same shape as open_trade().
+      - no position on this side            -> None (nothing to recover)
+      - position with a stop order on exchange -> returned, to be tracked
+      - position without a stop order        -> closed again (never keep a naked position) -> None
+    loss_pct is kept for symmetry with open_trade(); the exchange stop decides the risk."""
+    pos = exchange_position(sym, side)
+    if pos is None:
+        return None
+    sls = sl_orders(sym, side)
+    if not sls:
+        log.error("%s: %s position with no stop order found, closing it", sym, side)
+        close_position(sym, side)
+        return None
+    entry, qty = pos["entry"], pos["qty"]
+    stop = sls[0]["trigger"]
+    tp = entry * (1 + tp_pct) if side == "long" else entry * (1 - tp_pct)
+    lev = pos.get("lev") or 0
+    usd = qty * entry
+    liq = pos.get("liq")
+    beyond = bool(liq) and ((side == "long" and stop < liq) or (side == "short" and stop > liq))
+    log.warning("RECOVERED %s %s qty=%s entry=%s stop=%s (no state record)", sym, side, qty, entry, stop)
+    return {"entry": entry, "qty": qty, "qty_s": _fmt(Decimal(str(qty))), "stop": stop, "tp": tp,
+            "sl_id": sls[0]["algo_id"], "tp_id": None, "t0": None, "lev": lev, "liq": liq,
+            "stop_beyond_liq": beyond, "usd": usd, "margin": (usd / lev) if lev else None,
+            "recovered": True}
 
 
 # ---------------------------------------------------------------- closing
