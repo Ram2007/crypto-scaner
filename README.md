@@ -58,8 +58,10 @@ Set in `filters.json`, group `"pattern"` (also the dashboard's Settings panel an
   Piercing Pattern, Bullish Harami, Tweezer Bottom, Morning Star, Three White Soldiers). Short scanner: bearish patterns
   (Hanging Man, Shooting Star, Gravestone Doji, Bearish Engulfing, Dark Cloud Cover, Bearish Harami, Tweezer Top, Evening Star, Three Black Crows).
   **Bullish candlestick patterns count only when their lowest low is in the bottom third of the last 50 candles.**
+* **Engulfing candles (both the existing engulfing rule and the engulfing patterns): volume rule.** The engulfing candle's volume must be at least 1.5x the average volume of the 20 candles before it. Set by `ENGULF_VOLUME_MULT` (1.5) and `ENGULF_VOL_LOOKBACK` (20) in each scanner and in `patterns.py`.
 * **Chart patterns: only a fresh breakout.** The previous 15m close must be on the other side of the level from the latest close
   (long: previous close <= level < latest close; short: previous close >= level > latest close). Forming patterns never trade.
+  The breakout candle's volume must also be at least 1.5x the average of the 20 candles before it (`BREAKOUT_VOLUME_MULT`, `BREAKOUT_VOL_LOOKBACK` in `patterns.py`).
   Long: Double Bottom, Inverse Head & Shoulders, Ascending Triangle, Falling Wedge, Symmetrical Triangle (upward breakout). Symmetrical triangles trade in whichever direction they break: an upward break is a long (bullish rule, low range), a downward break a short (bearish rule, high range).
   Short: Double Top, Head & Shoulders, Descending Triangle, Rising Wedge, Symmetrical Triangle (downward breakdown); see above.
   Bullish chart patterns need their key low in the bottom third of the last 50 candles; bearish ones their key high in the top third.

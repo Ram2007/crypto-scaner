@@ -7,12 +7,15 @@ Location rule (last RANGE_BARS = 50 candles, split into thirds):
   - bullish chart patterns: their key low in the bottom third;
   - bearish chart patterns: their key high in the top third;
   - bearish candlestick patterns: no location rule.
+  - engulfing patterns (bullish and bearish): the engulfing candle's volume must be at least
+    1.5 x the average of the 20 candles before it.
   - symmetrical triangle: judged by the direction it breaks (up = bullish rule, down = bearish rule).
 
 Entry rule (entry_signal):
   - candlestick patterns: the pattern completes on the latest closed 15m candle. No 1h
     swing check and no 5m indicator check.
-  - chart patterns: only a FRESH breakout counts. The previous 15m close must be on the
+  - chart patterns: only a FRESH breakout counts, and the breakout candle's volume must be at
+    least 1.5 x the average of the 20 candles before it. The previous 15m close must be on the
     other side of the level from the latest close (long: previous close <= level < latest
     close; short: previous close >= level > latest close). Forming patterns never trade.
 This module does not place orders. The scanners call entry_signal() and decide.
@@ -39,6 +42,14 @@ FLAT_PCT = 0.01
 
 # ---------- location rule ----------
 RANGE_BARS = 50
+
+# ---------- engulfing volume rule ----------
+ENGULF_VOLUME_MULT = 1.5   # engulfing candle volume >= 1.5 x the average of the 20 candles before it
+ENGULF_VOL_LOOKBACK = 20
+
+# ---------- chart-pattern breakout volume rule ----------
+BREAKOUT_VOLUME_MULT = 1.5   # breakout candle volume >= 1.5 x the average of the 20 candles before it
+BREAKOUT_VOL_LOOKBACK = 20
 ZONE_FRAC = 1 / 3
 ZONE_GATE_ENABLED = True   # tests switch this off to confirm a shape is detected before the gate
 
@@ -57,6 +68,27 @@ def _zone(price, hi, lo):
     if pos >= 1 - ZONE_FRAC:
         return "high"
     return "mid"
+
+
+def _engulf_volume_ok(k, i):
+    """Volume of candle i is at least ENGULF_VOLUME_MULT x the average of the ENGULF_VOL_LOOKBACK
+    candles before it. Not enough history -> False."""
+    if i < ENGULF_VOL_LOOKBACK:
+        return False
+    prev = [float(r[5]) for r in k[i - ENGULF_VOL_LOOKBACK:i]]
+    avg = sum(prev) / len(prev)
+    return avg > 0 and float(k[i][5]) >= ENGULF_VOLUME_MULT * avg
+
+
+def _breakout_volume_ok(k):
+    """Volume of the latest candle (the breakout candle) is at least BREAKOUT_VOLUME_MULT x the
+    average of the BREAKOUT_VOL_LOOKBACK candles before it. Not enough history -> False."""
+    i = len(k) - 1
+    if i < BREAKOUT_VOL_LOOKBACK:
+        return False
+    prev = [float(r[5]) for r in k[i - BREAKOUT_VOL_LOOKBACK:i]]
+    avg = sum(prev) / len(prev)
+    return avg > 0 and float(k[i][5]) >= BREAKOUT_VOLUME_MULT * avg
 
 
 def _ohlc(k, i):
@@ -137,7 +169,7 @@ def candle_patterns(k):
     tol = TOL_PCT * c
     pair_lo, pair_hi = min(l, pl), max(h, ph)
     if prev_bear and cur_bull:
-        if o <= pc and c >= po:
+        if o <= pc and c >= po and _engulf_volume_ok(k, i):
             add("Bullish Engulfing", "bullish", 2, pair_lo, pair_hi)
         if o < pl and mid_prev < c < po:
             add("Piercing Pattern", "bullish", 2, pair_lo, pair_hi)
@@ -147,7 +179,7 @@ def candle_patterns(k):
         if abs(l - pl) <= tol:
             add("Tweezer Bottom", "bullish", 2, pair_lo, pair_hi)
     if prev_bull and cur_bear:
-        if o >= pc and c <= po:
+        if o >= pc and c <= po and _engulf_volume_ok(k, i):
             add("Bearish Engulfing", "bearish", 2, pair_lo, pair_hi)
         if o > ph and po < c < mid_prev:
             add("Dark Cloud Cover", "bearish", 2, pair_lo, pair_hi)
@@ -356,6 +388,8 @@ def entry_signal(k, side, candle_on=True, chart_on=True):
             ok_status = (p["status"] in ("confirmed", "breakout")) if want == "bullish" \
                 else (p["status"] in ("confirmed", "breakdown"))
             if p["side"] != want or not ok_status:
+                continue
+            if not _breakout_volume_ok(k):              # breakout candle needs 1.5x volume
                 continue
             lvl = p["level"]
             if want == "bullish":                         # fresh breakout: last close above level

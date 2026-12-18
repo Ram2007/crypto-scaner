@@ -49,6 +49,8 @@ VOL_LOOKBACK = 20          # average volume of the previous 20 candles
 VOL_MULT = 1.5             # breakdown candle volume must be above 1.5x that average
 HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "3"))   # skip if the low that makes the level was set in the last N candles (0 = off)
 ENGULF_LOOKBACK = int(os.environ.get("ENGULF_LOOKBACK", "20"))   # engulfing must make the highest high (bearish) / lowest low (bullish) of this many candles (0 = off)
+ENGULF_VOLUME_MULT = 1.5   # engulfing candle volume must be at least this many times the average of the 20 candles before it
+ENGULF_VOL_LOOKBACK = 20
 ENGULF_SAME_LEVEL_PCT = 2.0   # a level within this % of a level already traded on the coin counts as the same level
 ENGULF_SHORT = int(os.environ.get("ENGULF_SHORT", "1"))   # 1 = also short a bearish engulfing candle right under a fresh high (0 = off)
 PATTERN_CANDLE = int(os.environ.get("PATTERN_CANDLE", "0"))   # 1 = enter on candlestick patterns, no 1h / 5m check (0 = off)
@@ -312,7 +314,8 @@ def engulf_signal(k15):
         close <= previous open
       - it is AT A HIGH: the highest high of the two pattern candles (i-1 and i) is at or above
         the highest high of the ENGULF_LOOKBACK (20) candles before them (0 = off)
-    No volume / wick / 1h / 5m condition. Entry = market short at the candle close,
+    Volume: the engulfing candle's volume must be at least ENGULF_VOLUME_MULT (1.5) x the
+    average volume of the ENGULF_VOL_LOOKBACK (20) candles before it. No wick / 1h / 5m condition. Entry = market short at the candle close,
     initial stop = this candle's HIGH (never looser than MAX_STOP_PCT, checked by the caller),
     no target, same profit ladder. The trade's level is this candle's OPEN (a closed 15m
     candle back above it also exits before +5%); the same level is never traded twice
@@ -327,6 +330,12 @@ def engulf_signal(k15):
         return None
     if not (o >= pc and c <= po):                            # bearish body engulfs the bullish body
         return None
+    if ENGULF_VOLUME_MULT:                                   # volume filter on the engulfing candle
+        if i < ENGULF_VOL_LOOKBACK:
+            return None
+        prev_vol = [float(x[5]) for x in k15[i - ENGULF_VOL_LOOKBACK:i]]
+        if float(k15[i][5]) < ENGULF_VOLUME_MULT * (sum(prev_vol) / len(prev_vol)):
+            return None                              # volume below 1.5x the last 20 candles
     n = ENGULF_LOOKBACK
     if n:
         if i < n + 1:

@@ -3,8 +3,8 @@ import patterns as P
 
 
 def K(rows):
-    """rows of (open, high, low, close) -> Binance-style kline lists."""
-    return [[i, o, h, l, c, 0] for i, (o, h, l, c) in enumerate(rows)]
+    """rows of (open, high, low, close[, volume]) -> Binance-style kline lists (default volume 100)."""
+    return [[i, r[0], r[1], r[2], r[3], (r[4] if len(r) > 4 else 100.0)] for i, r in enumerate(rows)]
 
 
 def candle_names(rows):
@@ -12,6 +12,9 @@ def candle_names(rows):
 
 
 def expect_candle(rows, name):
+    if "Engulfing" in name:          # engulfing needs 20 candles of history and 1.5x volume
+        rows = [(10.0, 10.1, 9.9, 10.0)] * 20 + list(rows)
+        rows[-1] = tuple(rows[-1][:4]) + (200.0,)
     got = candle_names(rows)
     assert name in got, f"expected {name}, got {got}"
     print(f"ok  {name:22s} {sorted(got)}")
