@@ -641,7 +641,7 @@ def adopt_untracked():
             "ref_entry": live["entry"], "last": int(time.time() * 1000), "opened": int(time.time() * 1000),
             "side": "short", "step": 0, "live": live, "init_stop": live["stop"],
         }
-        telegram(f"⚠️ {sym} ADOPTED: a short position on the exchange had no record. "
+        telegram(f"{sym} ADOPTED: a short position on the exchange had no record. "
                  f"Now tracked, stop {p(live['stop'])}")
     if orphans:
         save()
@@ -775,6 +775,7 @@ def scan():
                     return None
                 bump("pattern")
                 mark("pattern", sym)
+                pinfo["label"] = f"Pattern: {pinfo['name']} ({pinfo['kind']})"
                 return k15, sig, pinfo
             if engulf:                                     # engulfing: no 1h / 5m confirmation
                 if not new_engulf(sym, sig):
@@ -782,7 +783,7 @@ def scan():
                     return None
                 bump("engulf")
                 mark("engulf", sym)
-                return k15, sig, None
+                return k15, sig, {"label": "Engulfing candle"}
             if not new_breakout(sym, k15, sig):
                 bump("dup")
                 return None
@@ -794,7 +795,7 @@ def scan():
                 return None
             bump("m5")
             mark("m5", sym)
-            return k15, sig, None
+            return k15, sig, {"label": "15m breakout"}
         except md.NoSpotPair as e:
             bump("no_spot")
             print(sym, "skipped:", e, flush=True)
@@ -883,10 +884,14 @@ def scan():
                 mark("entered", sym)
             touch()
             save()
+            src = swings if isinstance(swings, dict) else {}
+            src_label = src.get("label", "unknown signal")
             if note.startswith("\nORDER NOT PLACED"):
-                telegram(f"⚠️🟠 {sym}\n" + note.strip())
+                reason = note.strip().split("\n", 1)[1] if "\n" in note.strip() else ""
+                reason = reason.replace("combined max open positions reached", "max open")
+                telegram(f"⚠️🟠 {sym}\nSHORT · {src_label}\nORDER NOT PLACED\n{reason}")
             else:
-                pin = swings if isinstance(swings, dict) else None
+                pin = swings if isinstance(swings, dict) and swings.get("kind") else None   # pattern entries only
                 chart.announce(tg_msgs.entry("Gainers", sym, "short", close, stop, env=fx.ENV if LIVE else "", pattern=pin),
                                ("entry", sym, "short", close, stop, lvl, pin))
         except Exception as e:
