@@ -38,7 +38,7 @@
       "MARGIN_USD": 10
     },
     "pattern": {
-      "PATTERN_CANDLE": 1,
+      "PATTERN_CANDLE": 0,
       "PATTERN_CHART": 1
     }
   },
@@ -81,7 +81,7 @@
       "MARGIN_USD": 10
     },
     "pattern": {
-      "PATTERN_CANDLE": 1,
+      "PATTERN_CANDLE": 0,
       "PATTERN_CHART": 1
     }
   }
