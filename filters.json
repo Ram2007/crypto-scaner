@@ -2,9 +2,9 @@
   "long": {
     "24h": {
       "VOL_MIN_PCT_BTC": 0.1,
-      "VOL_MAX_PCT_BTC": 5,
+      "VOL_MAX_PCT_BTC": 5.0,
       "BTC_DROP_4H": 2.5,
-      "BTC_DROP_1H": 2
+      "BTC_DROP_1H": 2.0
     },
     "1h": {
       "SWING_COUNT": 2,
@@ -15,32 +15,39 @@
       "WICK_MAX": 0.25,
       "VOL_LOOKBACK": 20,
       "VOL_MULT": 1.25,
-      "MAX_EXTENSION_PCT": 3
+      "MAX_EXTENSION_PCT": 3.0,
+      "HIGH_RECENT_CANDLES": 3,
+      "ENGULF_LONG": 1,
+      "ENGULF_LOOKBACK": 20
     },
     "5m": {
-      "EMA_FAST": 0,
-      "EMA_SLOW": 0,
-      "MACD_FAST": 0,
-      "MACD_SLOW": 0,
-      "MACD_SIGNAL": 0,
+      "EMA_FAST": 12,
+      "EMA_SLOW": 26,
+      "MACD_FAST": 12,
+      "MACD_SLOW": 26,
+      "MACD_SIGNAL": 9,
       "OBV_EMA": 0,
       "RSI_LO": 0,
       "RSI_HI": 0,
       "ADX_MIN": 0
     },
     "trade": {
-      "MAX_STOP_PCT": 5,
+      "MAX_STOP_PCT": 5.0,
       "MAX_OPEN": 10,
       "TRADE_USD": 200,
       "MARGIN_USD": 10
+    },
+    "pattern": {
+      "PATTERN_CANDLE": 0,
+      "PATTERN_CHART": 0
     }
   },
   "short": {
     "24h": {
       "VOL_MIN_PCT_BTC": 0.1,
-      "VOL_MAX_PCT_BTC": 5,
+      "VOL_MAX_PCT_BTC": 5.0,
       "BTC_RISE_4H": 2.5,
-      "BTC_RISE_1H": 2
+      "BTC_RISE_1H": 2.0
     },
     "1h": {
       "SWING_COUNT": 2,
@@ -51,24 +58,31 @@
       "WICK_MAX": 0.25,
       "VOL_LOOKBACK": 20,
       "VOL_MULT": 1.5,
-      "MAX_EXTENSION_PCT": 3
+      "MAX_EXTENSION_PCT": 3.0,
+      "HIGH_RECENT_CANDLES": 3,
+      "ENGULF_SHORT": 1,
+      "ENGULF_LOOKBACK": 20
     },
     "5m": {
-      "EMA_FAST": 0,
-      "EMA_SLOW": 0,
-      "MACD_FAST": 0,
-      "MACD_SLOW": 0,
-      "MACD_SIGNAL": 0,
-      "OBV_EMA": 0,
-      "RSI_LO": 0,
-      "RSI_HI": 0,
-      "ADX_MIN": 0
+      "EMA_FAST": 12,
+      "EMA_SLOW": 26,
+      "MACD_FAST": 12,
+      "MACD_SLOW": 26,
+      "MACD_SIGNAL": 9,
+      "OBV_EMA": 20,
+      "RSI_LO": 30,
+      "RSI_HI": 45,
+      "ADX_MIN": 20
     },
     "trade": {
-      "MAX_STOP_PCT": 5,
+      "MAX_STOP_PCT": 5.0,
       "MAX_OPEN": 10,
       "TRADE_USD": 200,
       "MARGIN_USD": 10
+    },
+    "pattern": {
+      "PATTERN_CANDLE": 0,
+      "PATTERN_CHART": 0
     }
   }
 }

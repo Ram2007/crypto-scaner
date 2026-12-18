@@ -3,7 +3,7 @@
 announce(text, spec)
     spec None            -> plain text message
     ("entry", sym, side, entry, stop, level)   -> entry chart + text
-    ("closed", sym, side, entry, exit_px)      -> close chart + text
+    ("closed", sym, side, entry, exit_px[, opened_ms])  -> close chart + text (entry and exit candle white)
 If the chart cannot be drawn or sent, the text is sent on its own, so a message is never
 lost. Duplicate text is skipped (tg_dedupe), so a repeated event is not sent twice.
 Charts use finished 15m candles only (the same ones the signal used).
@@ -23,7 +23,7 @@ TIMEOUT = 15
 CAPTION_MAX = 1024           # Telegram photo caption limit
 TEXT_MAX = 4000
 
-COLORS = {"entry": "#ffffff", "stop": "#ff3b3b", "level": "#2d7dd2", "exit": "#c77dff",
+COLORS = {"entry": "#ff8c00", "stop": "#ff3b3b", "level": "#ffffff", "exit": "#c77dff",
           "up": "#2a9d8f", "down": "#e76f51", "breakout": "#ffffff", "text": "#e6e6e6", "grid": "#2a2a2a"}
 
 
@@ -45,7 +45,7 @@ def _send_text(text):
         print("Telegram error:", e, flush=True)
 
 
-def _render(title, rows, lines, highlight=None, forming=None):
+def _render(title, rows, lines, highlight=None, forming=None, overlay=None):
     import matplotlib
     matplotlib.use("Agg")                      # no display needed on the runner
     import matplotlib.pyplot as plt
@@ -54,24 +54,38 @@ def _render(title, rows, lines, highlight=None, forming=None):
     bg = "#000000"
     fig, ax = plt.subplots(figsize=(9, 5), dpi=110, facecolor=bg)
     ax.set_facecolor(bg)
+    if highlight is None:
+        hl = set()
+    elif isinstance(highlight, (set, list, tuple)):
+        hl = set(highlight)
+    else:
+        hl = {highlight}
     for i, c in enumerate(rows):
         o, h, l, cl = float(c[1]), float(c[2]), float(c[3]), float(c[4])
-        if i == forming:
+        if i in hl:
+            # breakout / entry / exit candle: white body with a white outline
+            col, edge, wick = COLORS["breakout"], "#ffffff", "#ffffff"
+        elif i == forming:
             # still forming: hollow with a dashed outline
             fc = COLORS["up"] if cl >= o else COLORS["down"]
             ax.vlines(i, l, h, color=fc, linewidth=1)
             ax.add_patch(plt.Rectangle((i - 0.35, min(o, cl)), 0.7, max(abs(cl - o), 1e-12),
                                        facecolor=bg, edgecolor=fc, linewidth=1, linestyle="--"))
             continue
-        if i == highlight:
-            # breakout / exit candle: white body with a white outline
-            col, edge, wick = COLORS["breakout"], "#ffffff", "#ffffff"
         else:
             col = COLORS["up"] if cl >= o else COLORS["down"]
             edge, wick = col, col
         ax.vlines(i, l, h, color=wick, linewidth=1)
         ax.add_patch(plt.Rectangle((i - 0.35, min(o, cl)), 0.7, max(abs(cl - o), 1e-12),
                                    facecolor=col, edgecolor=edge, linewidth=0.8))
+    # pattern overlay: shaded span of the pattern and its lines (dashed)
+    if overlay:
+        i0, i1 = overlay["span"]
+        ax.axvspan(i0 - 0.5, i1 + 0.5, color="#ffffff", alpha=0.07, zorder=0,
+                   label=overlay["name"])
+        for j, (x0, y0, x1, y1) in enumerate(overlay["lines"]):
+            ax.plot([x0, x1], [y0, y1], color="#ffd166", linestyle="--", linewidth=1.4,
+                    label="Pattern line" if j == 0 else None)
     # solid, full-width price lines
     for val, key, name in lines:
         if val:
@@ -99,21 +113,46 @@ def _render(title, rows, lines, highlight=None, forming=None):
     return buf.getvalue()
 
 
+def _overlay(rows, pinfo):
+    """Map the pattern's open times onto chart x positions (candle index)."""
+    def idx(t):
+        for i, cd in enumerate(rows):
+            if cd[0] >= t:
+                return i
+        return len(rows) - 1
+    t0, t1 = pinfo["span"]
+    i0, i1 = idx(t0), len(rows) - 1
+    segs = []
+    for seg in pinfo.get("lines") or []:
+        t_a, p_a, t_b, p_b = seg
+        segs.append((idx(t_a), float(p_a), idx(t_b), float(p_b)))
+    return {"name": pinfo["name"], "span": (i0, i1), "lines": segs}
+
+
 def _build(spec):
     """Return PNG bytes for a spec, or None (reason is logged)."""
     kind, sym, side, entry = spec[0], spec[1], spec[2], float(spec[3])
     word = "LONG" if side == "long" else "SHORT"
+    pinfo = None
     if kind == "entry":
         stop, level = float(spec[4]), (float(spec[5]) if spec[5] else None)
+        pinfo = spec[6] if len(spec) > 6 else None
         title = f"{sym} {word} - 15m, entry {entry:g}"
+        if pinfo:
+            title = f"{sym} {word} - 15m, {pinfo['name']}, entry {entry:g}"
         lines = [(entry, "entry", "Entry"), (stop, "stop", "Stop"), (level, "level", "Breakout level")]
     else:
         exit_px = float(spec[4])
+        opened = int(spec[5]) if len(spec) > 5 and spec[5] else None
         title = f"{sym} {word} closed - entry {entry:g}, exit {exit_px:g}"
         lines = [(entry, "entry", "Entry"), (exit_px, "exit", "Exit")]
     try:
         now = int(time.time() * 1000)
-        rows = md.klines(sym, INTERVAL, CANDLES + 1)[-CANDLES:]   # includes the candle still forming
+        n = CANDLES
+        if kind != "entry" and opened:
+            # long enough to include the entry candle (at most 300 candles)
+            n = min(300, max(CANDLES, int((now - opened) / 900000) + 8))
+        rows = md.klines(sym, INTERVAL, n + 1)[-n:]               # includes the candle still forming
     except Exception as e:                     # noqa: BLE001
         print(f"chart {sym}: no candles ({type(e).__name__}: {e})", flush=True)
         return None
@@ -126,9 +165,21 @@ def _build(spec):
     if forming is not None:
         title = title + "  (last candle still forming)"
     try:
-        # the last finished candle is drawn white: the breakout candle on entry charts,
-        # the stop / exit candle on close charts
-        return _render(title, rows, lines, highlight=last_closed, forming=forming)
+        if kind == "entry":
+            highlight = last_closed                 # the breakout / signal candle, white
+        else:
+            # closed chart: the entry candle (last finished candle before the trade opened)
+            # and the exit candle (the candle the trade closed in), both white
+            entry_i = None
+            if opened:
+                before = [i for i, cd in enumerate(rows) if cd[6] < opened]
+                entry_i = before[-1] if before else None
+            exit_i = next((i for i, cd in enumerate(rows) if cd[0] <= now <= cd[6]), len(rows) - 1)
+            highlight = {x for x in (entry_i, exit_i) if x is not None}
+        overlay = None
+        if pinfo:
+            overlay = _overlay(rows, pinfo)
+        return _render(title, rows, lines, highlight=highlight, forming=forming, overlay=overlay)
     except ImportError:
         print("chart: matplotlib is not installed (pip install matplotlib)", flush=True)
     except Exception as e:                     # noqa: BLE001

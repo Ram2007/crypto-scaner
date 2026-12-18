@@ -9,6 +9,9 @@ Stop-loss ladder:
   gain >= +100%       -> lock stays at +95%
 For shorts "gain" is the fall in price and the stop moves down.
 
+The gain is measured from the BEST price since entry: the highest high for a long, the lowest low
+for a short (1m candle extremes plus the live price), not from the current price.
+
 The gain is tracked in whole percent (a step is the gain level: 5, 6, 7, ... 100), so
 the stop moves on every full percent of gain.
 """

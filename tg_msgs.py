@@ -21,18 +21,25 @@ def _tag(side):
     return "" if side == "short" else "LONG "
 
 
-def entry(label, sym, side, entry_px, sl_px, env=""):
-    return (f"{_badge(side)} 🔔\n"
+def entry(label, sym, side, entry_px, sl_px, env="", pattern=None):
+    """pattern: None, or {"name", "kind" ("chart"|"candle"), "how"} - says in what way the
+    breakout happened (e.g. the neckline crossed on the latest 15m candle)."""
+    text = (f"{_badge(side)} 🔔\n"
             f"💎 {sym}\n"
             f"🎯 Entry {_p(entry_px)}\n"
             f"🛑 SL {_p(sl_px)}")
+    if pattern:
+        word = "Breakout" if pattern.get("kind") == "chart" else "Trigger"
+        text += (f"\n📐 Pattern: {pattern['name']}"
+                 f"\n⚡ {word}: {pattern['how']}")
+    return text
 
 
 def sl_updated(label, sym, side, sl_px, price_move_pct):
     return (f"🔄🟡 {_tag(side)}SL moved\n"
             f"💎 {sym}\n"
-            f"🛡️ New SL {_p(sl_px)}\n"
-            f"📈 Price {price_move_pct:+g}%")
+            f"🔐 Locked SL {_p(sl_px)}\n"
+            f"📈 {'Low' if side == 'short' else 'High'} {price_move_pct:+g}%")
 
 
 def already_open(label, sym):

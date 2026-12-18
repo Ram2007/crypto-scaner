@@ -340,7 +340,7 @@ class StopManager:
         tag = STRATEGIES.get(tr.get("strategy"), (None, ""))[1]
         word = "SHORT " if side == "short" else ""
         text = tg_msgs.closed(LABELS.get(tr.get("strategy"), ""), sym, side, msg, tr["entry"], px, pct, pnl, env=fx.ENV)
-        chart.announce(text, ("closed", sym, side, tr["entry"], px))
+        chart.announce(text, ("closed", sym, side, tr["entry"], px, tr.get("opened")))
         self.state["closed"][f"{sym}|{tr.get('opened')}"] = {
             "sym": sym, "side": side, "msg": msg, "entry": tr["entry"], "exit": px,
             "pct": round(pct, 3), "pnl": round(pnl, 3), "opened": tr.get("opened"),
@@ -388,6 +388,7 @@ class StopManager:
             self._level_exit(sym, tr, now, px)
             if tr.get("pending_reason"):
                 return
+            self._extreme_since_entry(sym, tr, now)
             self._ladder(sym, tr, px)
         elif tr["step"] == 0:
             self._level_exit(sym, tr, now, None)
@@ -430,19 +431,49 @@ class StopManager:
     def _ref(self, tr):
         return tr["entry"] if tr.get("src") == "futures" else tr.get("ref_entry") or tr["entry"]
 
+    def _extreme_since_entry(self, sym, tr, now):
+        """Highest high (long) / lowest low (short) since the trade opened, from 1m candles,
+        so a spike between two 10 s polls still counts. Updates tr["best"]."""
+        side = tr["side"]
+        opened = int(tr.get("opened") or now)
+        first_full = (opened // 60000 + 1) * 60000      # the entry minute holds pre-entry prices
+        start = max(int(tr.get("hl_ms") or 0), first_full)
+        if now < start:
+            return
+        try:
+            rows, _ = self.feed.candles(sym, "1m", start, limit=1000)
+        except (md.SpotUnavailable, md.NoSpotPair, fx.ApiError) as e:
+            if self._once(f"hl:{sym}", 120):
+                log.warning("high/low since entry for %s skipped: %s", sym, e)
+            return
+        best = tr.get("best")
+        last = None
+        for r in rows:
+            if int(r[0]) < first_full:
+                continue
+            v = float(r[2]) if side == "long" else float(r[3])
+            best = v if best is None else (max(best, v) if side == "long" else min(best, v))
+            last = int(r[0])
+        if last is not None:
+            tr["hl_ms"] = last                          # the running minute is re-read next cycle
+        if best != tr.get("best"):
+            tr["best"] = best
+            self.mark_dirty()
+
     def _ladder(self, sym, tr, px):
-        """Ladder from the CURRENT % change versus the entry (no candles, no target)."""
+        """Ladder from the BEST price since entry: the highest % reached (long, from the
+        high) or the lowest (short, from the low). No target."""
         side = tr["side"]
         best = tr.get("best")
         best = px if best is None else (max(best, px) if side == "long" else min(best, px))
         if best != tr.get("best"):
             tr["best"] = best
             self.mark_dirty()
-        gain = trail.gain_pct(side, self._ref(tr), px)
+        gain = trail.gain_pct(side, self._ref(tr), best)
         step = trail.ladder_step(gain)
         if step > tr["step"] and step >= LADDER_STEP:
-            log.info("LADDER %s %s: price %s = %+.2f%% from entry -> step %d",
-                     sym, side, p(px), gain, step)
+            log.info("LADDER %s %s: %s %s = %+.2f%% from entry -> step %d",
+                     sym, side, "high" if side == "long" else "low", p(best), gain, step)
             tr["step"] = step
             tr["notify_step"] = step
             self.mark_dirty()
