@@ -44,8 +44,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20          # was 5: a full scan + stop pass can run longer than that
     steps:
+      # Check out the LATEST commit of the branch, not the commit the run was triggered on.
+      # A run queued behind another one (concurrency group) otherwise starts from the old
+      # state files, loses the open trades and "adopts" them, so closes never reach the dashboard.
       - uses: actions/checkout@v5
         with:
+          ref: ${{ github.ref_name }}
           fetch-depth: 1
 
       - uses: actions/setup-python@v6
@@ -90,7 +94,16 @@ jobs:
           git config user.email "scanner-bot@users.noreply.github.com"
           git add state*.json
           git add manager_state.json 2>/dev/null || true
-          git diff --cached --quiet || (git commit -q -m "update state" && (git push -q || (git pull -q --rebase -X theirs --autostash && git push -q)))
+          if ! git diff --cached --quiet; then
+            git commit -q -m "update state"
+            for i in 1 2 3 4 5; do
+              git push -q && break
+              echo "::warning::state push failed (try $i), rebasing and retrying"
+              git pull -q --rebase -X theirs --autostash || true
+              sleep 3
+            done
+            git push -q || echo "::error::STATE NOT SAVED - open trades may be lost next run"
+          fi
           # -X theirs: on a state conflict, keep the state this run just produced (the newest data)
 
       # 3) Build the site folder (dashboard + the two state files it reads)
