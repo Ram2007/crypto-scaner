@@ -39,7 +39,7 @@
     },
     "pattern": {
       "PATTERN_CANDLE": 0,
-      "PATTERN_CHART": 1
+      "PATTERN_CHART": 0
     }
   },
   "short": {
@@ -82,7 +82,7 @@
     },
     "pattern": {
       "PATTERN_CANDLE": 0,
-      "PATTERN_CHART": 1
+      "PATTERN_CHART": 0
     }
   }
 }

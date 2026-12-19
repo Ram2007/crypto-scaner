@@ -7,19 +7,24 @@ Location rule (last RANGE_BARS = 50 candles, split into thirds):
   - bullish chart patterns: their key low in the bottom third;
   - bearish chart patterns: their key high in the top third;
   - bearish candlestick patterns: no location rule.
-  - engulfing patterns (bullish and bearish): the engulfing candle's volume must be at least
-    1.5 x the average of the 20 candles before it.
+  - engulfing patterns (bullish and bearish): the engulfing candle's body must be at least 1.5 x the
+    engulfed candle's body, and its volume at least 1.5 x the average of the 20 candles before it.
+  - candlestick entries are taken only on a finished candle (close time has passed).
   - symmetrical triangle: judged by the direction it breaks (up = bullish rule, down = bearish rule).
 
 Entry rule (entry_signal):
   - candlestick patterns: the pattern completes on the latest closed 15m candle. No 1h
     swing check and no 5m indicator check.
-  - chart patterns: only a FRESH breakout counts, and the breakout candle's volume must be at
-    least 1.5 x the average of the 20 candles before it. The previous 15m close must be on the
+  - chart patterns: breakout, then retest, then confirmation. The breakout candle needs volume at
+    least 1.5 x the average of the 20 candles before it; price must come back to touch the level;
+    the latest candle must close bullish (long) or bearish (short) beyond the level. Entry is at
+    that confirmation close. The previous 15m close must be on the
     other side of the level from the latest close (long: previous close <= level < latest
     close; short: previous close >= level > latest close). Forming patterns never trade.
 This module does not place orders. The scanners call entry_signal() and decide.
 """
+
+import time
 
 # ---------- candlestick thresholds (fractions of a candle's high-low range) ----------
 TOL_PCT = 0.003        # "nearly equal" highs/lows: within 0.3% of price (tweezers)
@@ -42,6 +47,24 @@ FLAT_PCT = 0.01
 
 # ---------- location rule ----------
 RANGE_BARS = 50
+
+# ---------- confirmed candlestick entries ----------
+# One-candle and two-candle patterns wait for the next candle to close in their direction
+# (green for bullish, red for bearish). The entry is at that confirmation candle's close.
+CONFIRM_PATTERNS = {
+    # one candle
+    "Hammer": "bullish", "Inverted Hammer": "bullish", "Dragonfly Doji": "bullish",
+    "Hanging Man": "bearish", "Shooting Star": "bearish", "Gravestone Doji": "bearish",
+    # two candles
+    "Bullish Engulfing": "bullish", "Piercing Pattern": "bullish", "Bullish Harami": "bullish",
+    "Tweezer Bottom": "bullish",
+    "Bearish Engulfing": "bearish", "Dark Cloud Cover": "bearish", "Bearish Harami": "bearish",
+    "Tweezer Top": "bearish",
+}
+
+
+# ---------- engulfing body rule ----------
+ENGULF_BODY_MULT = 1.5     # engulfing body >= 1.5 x the engulfed candle's body
 
 # ---------- engulfing volume rule ----------
 ENGULF_VOLUME_MULT = 1.5   # engulfing candle volume >= 1.5 x the average of the 20 candles before it
@@ -78,6 +101,61 @@ def _engulf_volume_ok(k, i):
     prev = [float(r[5]) for r in k[i - ENGULF_VOL_LOOKBACK:i]]
     avg = sum(prev) / len(prev)
     return avg > 0 and float(k[i][5]) >= ENGULF_VOLUME_MULT * avg
+
+
+def _volume_ok_at(k, i, mult, lookback):
+    """Volume of candle i is at least mult x the average of the lookback candles before it."""
+    if i < lookback:
+        return False
+    prev = [float(r[5]) for r in k[i - lookback:i]]
+    avg = sum(prev) / len(prev)
+    return avg > 0 and float(k[i][5]) >= mult * avg
+
+
+# ---------- retest rule for chart-pattern entries ----------
+RETEST_TOL = 0.003        # a retest is a candle that reaches within 0.3% of the level
+RETEST_LOOKBACK = 20      # the breakout candle must be within this many candles of the latest one
+
+
+def _retest_entry(k, want, lvl):
+    """Retest entry for a chart pattern. True when all of these hold:
+      1. a breakout candle closed through the level, with volume >= BREAKOUT_VOLUME_MULT x average;
+      2. after it, price came back to touch the level (within RETEST_TOL);
+      3. no candle after the breakout closed through the level beyond RETEST_TOL;
+      4. the latest candle is the confirmation: bullish body closing above the level (long),
+         or bearish body closing below the level (short)."""
+    last = len(k) - 1
+    up = want == "bullish"
+    o = lambda i: float(k[i][1])
+    h = lambda i: float(k[i][2])
+    l = lambda i: float(k[i][3])
+    c = lambda i: float(k[i][4])
+    if up:
+        touch = lambda i: l(i) <= lvl * (1 + RETEST_TOL)
+        invalid = lambda i: c(i) < lvl * (1 - RETEST_TOL)
+    else:
+        touch = lambda i: h(i) >= lvl * (1 - RETEST_TOL)
+        invalid = lambda i: c(i) > lvl * (1 + RETEST_TOL)
+    for j in range(last - 1, max(1, last - RETEST_LOOKBACK), -1):
+        crossed = (c(j - 1) <= lvl < c(j)) if up else (c(j - 1) >= lvl > c(j))
+        if not crossed or not _volume_ok_at(k, j, BREAKOUT_VOLUME_MULT, BREAKOUT_VOL_LOOKBACK):
+            continue
+        retested, failed = False, False
+        for i in range(j + 1, last):
+            if invalid(i):
+                failed = True
+                break
+            if touch(i):
+                retested = True
+        if failed or not retested:
+            continue
+        if up:
+            confirmed = c(last) > o(last) and c(last) > lvl
+        else:
+            confirmed = c(last) < o(last) and c(last) < lvl
+        if confirmed and not invalid(last):
+            return True
+    return False
 
 
 def _breakout_volume_ok(k):
@@ -121,6 +199,8 @@ def candle_patterns(k):
     out = []
 
     def add(name, side, bars, pat_low, pat_high):
+        if name == "Hanging Man" and _zone(pat_high, hi50, lo50) != "high":
+            return                                      # hanging man only counts at a high
         if side == "bullish":
             if ZONE_GATE_ENABLED and _zone(pat_low, hi50, lo50) != "low":
                 return
@@ -169,7 +249,7 @@ def candle_patterns(k):
     tol = TOL_PCT * c
     pair_lo, pair_hi = min(l, pl), max(h, ph)
     if prev_bear and cur_bull:
-        if o <= pc and c >= po and _engulf_volume_ok(k, i):
+        if o <= pc and c >= po and body >= ENGULF_BODY_MULT * pbody and _engulf_volume_ok(k, i):
             add("Bullish Engulfing", "bullish", 2, pair_lo, pair_hi)
         if o < pl and mid_prev < c < po:
             add("Piercing Pattern", "bullish", 2, pair_lo, pair_hi)
@@ -179,7 +259,7 @@ def candle_patterns(k):
         if abs(l - pl) <= tol:
             add("Tweezer Bottom", "bullish", 2, pair_lo, pair_hi)
     if prev_bull and cur_bear:
-        if o >= pc and c <= po and _engulf_volume_ok(k, i):
+        if o >= pc and c <= po and body >= ENGULF_BODY_MULT * pbody and _engulf_volume_ok(k, i):
             add("Bearish Engulfing", "bearish", 2, pair_lo, pair_hi)
         if o > ph and po < c < mid_prev:
             add("Dark Cloud Cover", "bearish", 2, pair_lo, pair_hi)
@@ -389,30 +469,26 @@ def entry_signal(k, side, candle_on=True, chart_on=True):
                 else (p["status"] in ("confirmed", "breakdown"))
             if p["side"] != want or not ok_status:
                 continue
-            if not _breakout_volume_ok(k):              # breakout candle needs 1.5x volume
-                continue
             lvl = p["level"]
-            if want == "bullish":                         # fresh breakout: last close above level
-                if not (prev <= lvl < close):
-                    continue
-                how = (f"latest 15m candle closed above the {p['line']} {lvl:g} "
-                       f"(previous close {prev:g}, latest {close:g})")
-            else:
-                if not (prev >= lvl > close):
-                    continue
-                how = (f"latest 15m candle closed below the {p['line']} {lvl:g} "
-                       f"(previous close {prev:g}, latest {close:g})")
+            if not _retest_entry(k, want, lvl):           # breakout, retest, then confirmation close
+                continue
             stop = p["stop"]
             if (want == "bullish" and not stop < close) or (want == "bearish" and not stop > close):
                 continue
+            side_word = "above" if want == "bullish" else "below"
+            tone = "bullish" if want == "bullish" else "bearish"
+            how = (f"breakout closed {side_word} the {p['line']} {lvl:g}, price retested it, "
+                   f"then the latest 15m candle closed {tone} at {close:g}")
             return {"kind": "chart", "name": p["pattern"], "side": want, "time": t,
                     "close": close, "level": lvl, "stop": stop, "line": p["line"],
                     "how": how, "span": p["span"], "lines": p["lines"]}
 
-    if candle_on:
+    if candle_on and float(k[-1][0]) + 900000 <= time.time() * 1000:   # candle entries: finished candles only
         o_last = float(k[-1][1])
+        c_last = float(k[-1][4])
+        # direct candlestick entries (engulfing and the others): the pattern completes on the latest candle
         for p in candle_patterns(k):
-            if p["side"] != want:
+            if p["side"] != want or p["pattern"] in CONFIRM_PATTERNS:
                 continue
             stop = p["stop"]
             if (want == "bullish" and not stop < close) or (want == "bearish" and not stop > close):
@@ -422,6 +498,24 @@ def entry_signal(k, side, candle_on=True, chart_on=True):
                     "close": close, "level": o_last, "stop": stop, "line": "open of the pattern's last candle",
                     "how": f"{p['pattern']} completed on the latest 15m candle (no 1h or 5m check)",
                     "span": (start, t), "lines": []}
+        # confirmed entries: the one-candle pattern is on the candle before the latest, and the latest
+        # candle must close in the pattern's direction (green for bullish, red for bearish)
+        for p in candle_patterns(k[:-1]):
+            if p["pattern"] not in CONFIRM_PATTERNS or p["side"] != want:
+                continue
+            green = c_last > o_last
+            if (want == "bullish" and not green) or (want == "bearish" and green) or c_last == o_last:
+                continue
+            stop = p["stop"]
+            if (want == "bullish" and not stop < close) or (want == "bearish" and not stop > close):
+                continue
+            where = "low" if want == "bullish" else "high"
+            colour = "green" if want == "bullish" else "red"
+            return {"kind": "candle", "name": p["pattern"], "side": want, "time": t,
+                    "close": close, "level": o_last, "stop": stop, "line": "open of the confirmation candle",
+                    "how": (f"{p['pattern']} at the {where}, confirmed by the next 15m candle closing "
+                            f"{colour} at {close:g} (no 1h or 5m check)"),
+                    "span": (k[-2][0], t), "lines": []}
     return None
 
 

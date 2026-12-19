@@ -54,6 +54,7 @@ STRATEGIES = {
 
 # risk parameters, identical to the strategy files
 MAX_LOSS_PCT = 0.05        # the initial stop (breakout candle low/high) is never looser than 5%
+ATR_TRAIL = int(os.environ.get("ATR_TRAIL", "1"))   # 1 = trailing stop 2 x ATR(14, 15m) from the best price; 0 = old profit ladder
 LADDER_STEP = trail.LADDER_STEP
 LOCK_AT = 5.0       # gain % where the stop starts locking profit
 LOCK_OFFSET = 5.0   # lock = gain - 5 (+5% = breakeven, +6% = +1%, ...)
@@ -378,6 +379,41 @@ class StopManager:
             self.mark_dirty()
 
     # ---- per position
+    def _atr_update(self, sym, tr, now):
+        """ATR(14) of the closed 15m candles, recomputed when a new 15m candle closes."""
+        bar = 900000
+        last_closed = (now // bar) * bar - bar          # open time of the last closed 15m candle
+        if tr.get("atr_bar") == last_closed:
+            return
+        try:
+            rows, _ = self.feed.candles(sym, "15m", now - 60 * bar, limit=60)
+        except Exception as e:  # noqa: BLE001 - keep the last ATR, try again next cycle
+            if self._once(f"atr:{sym}", 120):
+                log.warning("ATR for %s skipped: %s", sym, e)
+            return
+        closed = [r for r in rows if int(r[0]) <= last_closed]
+        a = trail.atr(closed)
+        if a is not None:
+            tr["atr"], tr["atr_bar"] = a, last_closed
+            self.mark_dirty()
+
+    def _track_best(self, sym, tr, px):
+        """Best price since entry from the current price (ATR trail)."""
+        side = tr["side"]
+        best = tr.get("best")
+        best = px if best is None else (max(best, px) if side == "long" else min(best, px))
+        if best != tr.get("best"):
+            tr["best"] = best
+            self.mark_dirty()
+
+    def _atr_desired(self, tr):
+        side, entry = tr["side"], tr["entry"]
+        init = tr.get("init_stop")
+        if tr.get("atr") is None:
+            return trail.initial_stop(side, entry, MAX_LOSS_PCT, init)
+        best = tr.get("best") or entry
+        return trail.atr_stop(side, entry, best, tr["atr"], init, MAX_LOSS_PCT)
+
     def _manage(self, sym, tr, ps, orders, prices):
         side = tr["side"]
         if tr.get("pending_reason"):
@@ -389,13 +425,20 @@ class StopManager:
             if tr.get("pending_reason"):
                 return
             self._extreme_since_entry(sym, tr, now)
-            self._ladder(sym, tr, px)
+            if ATR_TRAIL:
+                self._track_best(sym, tr, px)
+            else:
+                self._ladder(sym, tr, px)
         elif tr["step"] == 0:
             self._level_exit(sym, tr, now, None)
             if tr.get("pending_reason"):
                 return
-        desired = trail.desired_stop(side, tr["entry"], tr["step"], MAX_LOSS_PCT,
-                                     init_stop=tr.get("init_stop"))
+        if ATR_TRAIL:
+            self._atr_update(sym, tr, now)
+            desired = self._atr_desired(tr)
+        else:
+            desired = trail.desired_stop(side, tr["entry"], tr["step"], MAX_LOSS_PCT,
+                                         init_stop=tr.get("init_stop"))
         res = fx.replace_stop(sym, side, desired, qty=ps["qty"], mark=ps["mark"] or None,
                               orders=orders)
         self._after_stop(sym, tr, res, desired)
@@ -523,6 +566,12 @@ class StopManager:
             tr["stop"], tr["sl_id"] = res["stop"], res["sl_id"]
             tr["stop_fail"] = 0
             self.mark_dirty()
+            if ATR_TRAIL and st == "moved":
+                ref = tr.get("notified_stop", tr["entry"])
+                if abs(res["stop"] - ref) / tr["entry"] >= 0.005:      # at most one message per 0.5% move
+                    tr["notified_stop"] = res["stop"]
+                    self.notify(f"{sym} {tr['side']}: trailing stop moved to {p(res['stop'])} "
+                                f"({trail.atr_mult(tr['side'], tr['entry'], tr.get('best') or tr['entry']):g} ATR of {p(tr.get('atr') or 0)} from best {p(tr.get('best') or tr['entry'])})")
             step = tr.get("notify_step") or 0
             lock = trail.lock_pct(step)
             where = "breakeven (entry)" if lock == 0 else f"+{lock}%"

@@ -124,3 +124,17 @@ assert "Hanging Man" in hang, hang
 print(f"ok  Hanging Man at top of range still fires  {sorted(hang)}")
 
 print("candlestick location checks passed")
+
+
+# ---------- engulfing body rule: engulfing body >= 1.5 x the engulfed candle's body ----------
+def engulf_case(rows):
+    rows = [(10.0, 10.1, 9.9, 10.0)] * 20 + list(rows)
+    rows[-1] = tuple(rows[-1][:4]) + (200.0,)
+    return {r["pattern"] for r in P.candle_patterns(K(rows))}
+
+
+# previous bearish body 9.2 -> 10.0 = 0.8 ; engulfing bullish body 1.8 (2.25x): accepted
+assert "Bullish Engulfing" in engulf_case([(10.0, 10.5, 9.0, 9.2), (9.0, 11.0, 8.8, 10.8)])
+# engulfing body 1.0 (1.25x the 0.8 body): rejected
+assert "Bullish Engulfing" not in engulf_case([(10.0, 10.5, 9.0, 9.2), (9.0, 10.2, 8.8, 10.0)])
+print("ok  bullish engulfing pattern: body 2.25x accepted, 1.25x rejected")

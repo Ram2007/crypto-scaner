@@ -174,6 +174,7 @@ function allStages(side){
               'Volume above 1.25× the average of the previous 20 candles',
               'Close at most 3% above the breakout level',
               'The highest high (breakout level) was NOT set in the last 3 candles (0 = off)',
+              'Confirmation: the next 15m candle must trade above the breakout candle high, and the price must still be above it, before the trade is taken (cancelled otherwise)',
               'OR a bullish engulfing candle (body engulfs the previous bearish body) AT A LOW: the pattern makes the lowest low of the last 20 candles (ENGULF_LOOKBACK, 0 = off); no 1h / 5m check; the same level is not traded twice (ENGULF_LONG, 0 = off)']
             :['Latest closed 15m candle closes below the lowest low of the previous 50 candles',
               'At least 50% of the candle body below the breakdown level',
@@ -181,6 +182,7 @@ function allStages(side){
               'Volume above 1.5× the average of the previous 20 candles',
               'Close at most 3% below the breakdown level',
               'The lowest low (breakdown level) was NOT set in the last 3 candles (0 = off)',
+              'Confirmation: the next 15m candle must trade below the breakdown candle low, and the price must still be below it, before the trade is taken (cancelled otherwise)',
               'OR a bearish engulfing candle (body engulfs the previous bullish body) AT A HIGH: the pattern makes the highest high of the last 20 candles (ENGULF_LOOKBACK, 0 = off); no 1h / 5m check; the same level is not traded twice (ENGULF_SHORT, 0 = off)']},
     {id:'pat',name:'Patterns',pass:n(f.pattern),coins:NM(f,'pattern'),
      status:(()=>{const ps=(f&&f.settings)||{};return 'Candlestick patterns: '+(n(ps.PATTERN_CANDLE)?'ON':'OFF')+' · Chart patterns: '+(n(ps.PATTERN_CHART)?'ON':'OFF')+' (filters.json, group "pattern")';})(),
@@ -189,24 +191,30 @@ function allStages(side){
               'Candlestick (PATTERN_CANDLE): Hammer, Inverted Hammer, Dragonfly Doji, Bullish Engulfing, Piercing Pattern, Bullish Harami, Tweezer Bottom, Morning Star, Three White Soldiers',
               'Bullish candlestick patterns count only when their lowest low is in the bottom third of the last 50 candles',
               'Engulfing candles (bullish and bearish) need volume at least 1.5x the average of the 20 candles before them',
+              'Engulfing body must be at least 1.5x the body of the candle it engulfs; entry only after the engulfing candle closes',
+              'One- and two-candle bullish patterns (Hammer, Inverted Hammer, Dragonfly Doji, Bullish Engulfing, Piercing, Bullish Harami, Tweezer Bottom): entry only after the next 15m candle closes green, at that close',
+
               'Candlestick entries need NO 1h swing check and NO 5m indicator check',
               'Chart (PATTERN_CHART): Double Bottom, Inverse Head & Shoulders, Ascending Triangle, Falling Wedge, Symmetrical Triangle (upward breakout: low-range rule)',
               'Chart patterns count only when their key low is in the bottom third of the last 50 candles',
-              'Chart entry only on a FRESH breakout: the previous 15m close is below the level and the latest 15m close is above it',
+              'Chart entry needs breakout, then retest, then confirmation: the breakout candle closes above the level on 1.5x volume, price comes back to touch it, then the latest 15m candle closes bullish above it',
               'Breakout candle volume must be at least 1.5x the average of the 20 candles before it',
               'Entry price = latest 15m close. Stop = lowest low of the pattern candles, or the key low of the chart pattern; never more than 5% from entry',
-              'Exit: the stop above until +5%; a 15m candle closing back below the breakout level before +5% exits; then breakeven and the profit ladder; no take-profit']
+              'Exit: the stop above until +5%; a 15m candle closing back below the breakout level before +5% exits; then the trailing stop (2 ATR of 15m up to +5%, 3 ATR above +5%); no take-profit']
             :['Entry alternative to the 15m breakdown: used when the breakdown and engulfing checks find nothing',
               'Candlestick (PATTERN_CANDLE): Hanging Man, Shooting Star, Gravestone Doji, Bearish Engulfing, Dark Cloud Cover, Bearish Harami, Tweezer Top, Evening Star, Three Black Crows',
               'Bearish candlestick patterns are not limited to highs',
               'Engulfing candles (bullish and bearish) need volume at least 1.5x the average of the 20 candles before them',
+              'Engulfing body must be at least 1.5x the body of the candle it engulfs; entry only after the engulfing candle closes',
+              'One- and two-candle bearish patterns (Hanging Man, Shooting Star, Gravestone Doji, Bearish Engulfing, Dark Cloud Cover, Bearish Harami, Tweezer Top): entry only after the next 15m candle closes red, at that close',
+
               'Candlestick entries need NO 1h swing check and NO 5m indicator check',
               'Chart (PATTERN_CHART): Double Top, Head & Shoulders, Descending Triangle, Rising Wedge, Symmetrical Triangle (downward breakdown: high-range rule)',
               'Chart patterns count only when their key high is in the top third of the last 50 candles',
-              'Chart entry only on a FRESH breakdown: the previous 15m close is above the level and the latest 15m close is below it',
+              'Chart entry needs breakdown, then retest, then confirmation: the breakdown candle closes below the level on 1.5x volume, price comes back to touch it, then the latest 15m candle closes bearish below it',
               'Breakout candle volume must be at least 1.5x the average of the 20 candles before it',
               'Entry price = latest 15m close. Stop = highest high of the pattern candles, or the key high of the chart pattern; never more than 5% from entry',
-              'Exit: the stop above until +5%; a 15m candle closing back above the breakdown level before +5% exits; then breakeven and the profit ladder; no take-profit']},
+              'Exit: the stop above until +5%; a 15m candle closing back above the breakdown level before +5% exits; then the trailing stop (2 ATR of 15m up to +5%, 3 ATR above +5%); no take-profit']},
     {id:'1h',name:'1 hour',pass:str,coins:NM(f,'structure'),
      rejected:[['1h market structure not confirmed',Math.max(0,bo-dup-str)]],
      rules:s?['Higher swing high: the last 2 confirmed 1h swing highs are rising',
@@ -404,14 +412,14 @@ const tag=(s,st)=>`<span class="tag ${s}">${s.toUpperCase()}</span>`;
 // exact time with seconds (real clock time saved by the bots)
 const ts=ms=>ms?new Date(ms).toLocaleString([], {day:'numeric',month:'short',hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true}):'–';
 // stop loss and next stop move, worked out from the strategy rules
-// (5% hard stop; from +5% gain the profit lock = gain - 5, moving every 1%; lock caps at +95% from +100% gain)
+// (5% hard stop until the trailing stop is above it; the trailing stop is 2 x ATR(14) of 15m candles from the best price)
 const SL=0.05,LAD=5,LCAP=95;
 function lk(n){return Math.min(n,LAD+LCAP)-LAD;}   // locked profit % for a completed step n
-function lv(t){const sh=t.side==='short',n=t.step||0,d=sh?-1:1;
-  const stop=t.synced?t.stop:(n?t.entry*(1+d*lk(n)/100):(t.stop||t.entry*(1-d*SL)));
-  const nx=n?n+1:LAD;
-  if(n>=LAD+LCAP)return {stop,n,nx:null};            // lock is fixed from +100% on
-  return {stop,n,nx,trig:t.entry*(1+d*nx/100),ns:t.entry*(1+d*lk(nx)/100)};}
+function lv(t){
+  // trailing stop (2 x ATR(14) of 15m candles from the best price): the stop is the one the bot holds
+  const sh=t.side==='short';
+  const stop=t.stop||t.entry*(sh?1.05:0.95);
+  return {stop,n:0,nx:null,atr:true,best:t.best};}
 const pcs=(a,b)=>sg((a/b-1)*100)+'%';
 let S={act:[],his:[],up:0,fn:[]},P={},MG=null;
 const MGR='manager_state.json';   // stop manager: exchange fill price, live stop, step per trade
@@ -486,7 +494,8 @@ function render(){
     const pnl=p?(sh?t.entry-p:p-t.entry)*t.qty:null,pc=p?(sh?(t.entry-p)/t.entry:(p/t.entry-1))*100:null;
     if(pnl!==null)un+=pnl;
     const pos=p?(q.nx?Math.max(0,Math.min(100,(p-q.stop)/(q.trig-q.stop)*100)):100):50;
-    const stage=q.n===0?'first stop (breakout candle '+(sh?'high':'low')+')':q.n===LAD?'breakeven (entry)':'locked at '+(q.n-LAD>0?'+':'')+(q.n-LAD)+'%';
+    const gnow=t.best?(sh?(t.entry-t.best)/t.entry:(t.best/t.entry-1))*100:0,mult=gnow>5?3:2;
+    const stage='trailing '+mult+' ATR'+(t.best?' · best '+fp(t.best):'');
     return `<div class="c"><div class="row"><span><b>${esc(t.sym)}</b>${tag(t.side,t.strat)}</span><span class="v ${pnl===null?'':cl(pnl)}">${mk(pnl===null?'…':sg(pc)+'% · '+sg(pnl)+' $')}</span></div>
     <div class="bar"><i style="left:${pos}%"></i></div>
     <div class="row s"><span>Stop ${fp(q.stop)} (${pcs(q.stop,t.entry)})${t.synced?'':' est.'}${t.clamped?' clamped':''}</span><span>Spot ${p?fp(p):'…'}</span><span>Next SL ${q.nx?fp(q.trig)+' ('+pcs(q.trig,t.entry)+')':'none'}</span></div>

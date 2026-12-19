@@ -13,6 +13,7 @@ import botlog
 import market_data as md
 import tg_msgs
 import patterns as pat
+import trail
 import chart
 
 botlog.setup()
@@ -51,7 +52,10 @@ HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "3"))   # skip i
 ENGULF_LOOKBACK = int(os.environ.get("ENGULF_LOOKBACK", "20"))   # engulfing must make the highest high (bearish) / lowest low (bullish) of this many candles (0 = off)
 ENGULF_VOLUME_MULT = 1.5   # engulfing candle volume must be at least this many times the average of the 20 candles before it
 ENGULF_VOL_LOOKBACK = 20
+ENGULF_BODY_MULT = 1.5   # engulfing candle body must be at least this many times the engulfed candle's body
 ENGULF_SAME_LEVEL_PCT = 2.0   # a level within this % of a level already traded on the coin counts as the same level
+CONFIRM_BREAKOUT = int(os.environ.get("CONFIRM_BREAKOUT", "1"))   # 1 = a 15m breakout trades only after the next 15m candle trades beyond the breakout candle (0 = off)
+CONFIRM_WINDOW = 900000   # one 15m candle, in ms
 ENGULF_SHORT = int(os.environ.get("ENGULF_SHORT", "1"))   # 1 = also short a bearish engulfing candle right under a fresh high (0 = off)
 PATTERN_CANDLE = int(os.environ.get("PATTERN_CANDLE", "0"))   # 1 = enter on candlestick patterns, no 1h / 5m check (0 = off)
 PATTERN_CHART = int(os.environ.get("PATTERN_CHART", "0"))       # 1 = enter on a fresh chart-pattern breakout (0 = off)
@@ -73,6 +77,7 @@ TP_PCT = 0.95              # final take profit, 95% below entry (a short cannot 
 LADDER_STEP = 5            # profit lock starts at +5% gain (breakeven at +5%)
 LOCK_CAP = 95             # lock = gain - 5, stops rising at +95% (reached at +100% gain)
 MAX_LOSS_PCT = 0.05        # hard stop: never lose more than 5% from entry
+ATR_TRAIL = int(os.environ.get("ATR_TRAIL", "1"))   # 1 = trailing stop 2 x ATR(14, 15m) from the best price; 0 = old profit ladder
 MAX_STOP_PCT = float(os.environ.get("MAX_STOP_PCT", "5.0"))  # skip the trade if the initial stop is more than 5% from entry
 # first stop (until +5%): the +5% hard stop, or a 15m candle CLOSING above the
 # breakdown level, whichever comes first
@@ -162,6 +167,7 @@ try:
 except Exception:
     state = {}
 active = state.get("active", {})
+pending = state.get("pending", {})   # 15m breakouts waiting for their confirmation candle
 alerted = state.get("alerted", [])
 used = state.get("used", {})      # {sym: {"lvl", "t"}}: breakout level last traded per coin
 for _k in alerted:                # coins alerted before this record existed: keep their last candle time
@@ -186,7 +192,7 @@ def touch():
 
 def save():
     with open(STATE_FILE, "w") as f:
-        json.dump({"active": active, "alerted": alerted[-500:], "used": dict(list(used.items())[-300:]),
+        json.dump({"active": active, "pending": pending, "alerted": alerted[-500:], "used": dict(list(used.items())[-300:]),
                    "history": history[-300:], "updated": updated,
                    "last_run": RUN_START, "run_done": RUN_DONE, "funnel": funnel}, f)
 
@@ -307,6 +313,11 @@ def entry_signal(k15):
     return k15[i][0], lvl, c, h                          # initial stop = breakdown candle HIGH
 
 
+def closed_candle(row, interval_ms=900000):
+    """True once the candle's close time has passed (the candle is finished, not forming)."""
+    return float(row[0]) + interval_ms <= time.time() * 1000
+
+
 def engulf_signal(k15):
     """Second short entry: bearish engulfing. On the latest closed 15m candle (i):
       - the previous candle (i-1) was bullish and candle i is bearish
@@ -329,6 +340,10 @@ def engulf_signal(k15):
     if not (pc > po and c < o):                              # bullish candle, then bearish candle
         return None
     if not (o >= pc and c <= po):                            # bearish body engulfs the bullish body
+        return None
+    if abs(c - o) < ENGULF_BODY_MULT * abs(po - pc):         # engulfing body >= 1.5 x the engulfed body
+        return None
+    if not closed_candle(k15[i]):                            # trade only after the candle has closed
         return None
     if ENGULF_VOLUME_MULT:                                   # volume filter on the engulfing candle
         if i < ENGULF_VOL_LOOKBACK:
@@ -570,6 +585,12 @@ def manage_live(sym, t):
     return True
 
 
+def stop_reason(t, first):
+    """Exit label: the first stop (breakout candle) until the trailing stop has moved it."""
+    moved = t["step"] != 0 or (ATR_TRAIL and t.get("init_stop") is not None and t["stop"] != t["init_stop"])
+    return "TRAILING STOP HIT" if moved else first
+
+
 def manage(sym, t):
     """Return False when the trade is finished."""
     if t.get("live") and fx:
@@ -583,12 +604,14 @@ def manage(sym, t):
         t["last"] = c[0]
         h, l, cl = float(c[2]), float(c[3]), float(c[4])
         if h >= t["stop"]:                      # price stop: breakdown candle high first, then the ladder
-            finish(sym, t, "STOP HIT (breakdown candle high)" if t["step"] == 0
-                   else "TRAILING STOP HIT", t["stop"])
+            finish(sym, t, stop_reason(t, "STOP HIT (breakdown candle high)"), t["stop"])
             return False
         if t["step"] == 0 and t.get("level") is not None and cl > t["level"]:  # or a candle CLOSE above the level
             finish(sym, t, "STOP: closed back above breakdown level", cl)
             return False
+        if ATR_TRAIL:                           # best price from candle extremes; the stop is set below
+            best = t.get("best", t["entry"])
+            t["best"] = max(best, h) if SIDE == "long" else min(best, l)
 
     # trailing ladder from the CURRENT price change vs entry (not from candle highs)
     try:
@@ -598,8 +621,21 @@ def manage(sym, t):
         return True
     long_ = SIDE == "long"
     if (px <= t["stop"]) if long_ else (px >= t["stop"]):
-        finish(sym, t, "STOP HIT (breakout candle low)" if t["step"] == 0 else "TRAILING STOP HIT", t["stop"])
+        finish(sym, t, stop_reason(t, "STOP HIT (breakdown candle high)"), t["stop"])
         return False
+    if ATR_TRAIL:                               # trailing stop: 2 x ATR(14) of 15m candles from the best price
+        a = trail.atr(k)
+        if a is not None:
+            new_stop = trail.atr_stop(SIDE, t["entry"], t.get("best", t["entry"]), a,
+                                      t.get("init_stop"), MAX_LOSS_PCT)
+            if trail.tighter(SIDE, new_stop, t["stop"]):
+                t["stop"] = new_stop
+                touch()
+                if abs(new_stop - t.get("notified_stop", t["entry"])) / t["entry"] >= 0.005:
+                    t["notified_stop"] = new_stop
+                    telegram(f"{sym} {SIDE}: trailing stop moved to {new_stop:g} "
+                             f"({trail.atr_mult(SIDE, t['entry'], t.get('best', t['entry'])):g} ATR of {a:g} from best {t.get('best', t['entry']):g})")
+        return True
     gain = (px / t["entry"] - 1) * 100 if long_ else (t["entry"] - px) / t["entry"] * 100
     step = max(0, math.floor(gain + 1e-9))             # whole-percent gain: moves every 1%
     if step > t["step"] and step >= LADDER_STEP:
@@ -613,6 +649,38 @@ def manage(sym, t):
             where = "breakeven (entry)" if lock == 0 else f"+{lock}%"
             telegram(tg_msgs.sl_updated("Gainers", sym, "long" if long_ else "short", new_stop, step))
     return True
+
+
+def expire_pending():
+    """Drop pending breakouts that never got their confirmation candle (coin left the universe,
+    data gap). Runs once per scan."""
+    now = time.time() * 1000
+    for sym in list(pending):
+        if now > pending[sym]["bt"] + 3 * CONFIRM_WINDOW:
+            pending.pop(sym, None)
+            bump("pending_cancel")
+
+
+def confirm_pending(sym, k15):
+    """Second step of a 15m breakout. The candle right after the breakout candle must trade
+    below the breakout candle's low, the latest close must still be beyond it, and the price must not be too far past
+    the level. Otherwise the breakout is cancelled. Returns the same shape as a breakout, or None."""
+    p = pending[sym]
+    bt = p["bt"]
+    win = next((r for r in k15 if r[0] == bt + CONFIRM_WINDOW), None)
+    if win is None:
+        if k15 and k15[-1][0] >= bt + 2 * CONFIRM_WINDOW:   # the window candle never appeared
+            pending.pop(sym, None)
+            bump("pending_cancel")
+        return None                                         # not closed yet: keep waiting
+    pending.pop(sym, None)
+    close = float(k15[-1][4])
+    lvl = p["lvl"]
+    if not (float(win[3]) < p["b_low"] and close < p["b_low"]) or (lvl / close - 1) * 100 > MAX_EXTENSION_PCT:
+        bump("pending_cancel")
+        return None
+    bump("pending_ok")
+    return k15, (bt, lvl, close, p["stop"]), {"label": "15m breakout (confirmed)"}
 
 
 def adopt_untracked():
@@ -648,6 +716,7 @@ def adopt_untracked():
 
 
 def scan():
+    expire_pending()
     def _manage(sym):
         try:
             return sym, manage(sym, active[sym])
@@ -751,6 +820,9 @@ def scan():
             return "late"
         try:
             k15 = closed_klines(sym, "15m", 120)           # Step 1: 15m breakout
+            if CONFIRM_BREAKOUT and sym in pending:        # waiting for the confirmation candle
+                res = confirm_pending(sym, k15)
+                return res
             sig = entry_signal(k15)
             engulf = False
             if ENGULF_SHORT and (not sig or isinstance(sig, str)):
@@ -795,6 +867,12 @@ def scan():
                 return None
             bump("m5")
             mark("m5", sym)
+            if CONFIRM_BREAKOUT:                          # wait for the confirmation candle
+                bar = next(r for r in k15 if r[0] == sig[0])
+                pending[sym] = {"bt": sig[0], "lvl": sig[1], "close": sig[2], "stop": sig[3],
+                                "b_low": float(bar[3])}
+                bump("pending")
+                return None
             return k15, sig, {"label": "15m breakout"}
         except md.NoSpotPair as e:
             bump("no_spot")

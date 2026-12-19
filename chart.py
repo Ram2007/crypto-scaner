@@ -114,18 +114,34 @@ def _render(title, rows, lines, highlight=None, forming=None, overlay=None):
 
 
 def _overlay(rows, pinfo):
-    """Map the pattern's open times onto chart x positions (candle index)."""
+    """Map the pattern's open times onto chart x positions (candle index).
+
+    A line that starts before the visible candles is cut at the first visible candle and
+    its price there is found on the same straight line, so the drawn line keeps its slope
+    and position (it is not moved to the chart's left edge at the old price)."""
+    first_t, last_t = rows[0][0], rows[-1][0]
+
     def idx(t):
         for i, cd in enumerate(rows):
             if cd[0] >= t:
                 return i
         return len(rows) - 1
+
+    def clip(t_a, p_a, t_b, p_b):
+        if t_a < first_t and t_b > t_a:           # starts before the window: move the start to the window edge
+            p_a = p_a + (p_b - p_a) * (first_t - t_a) / (t_b - t_a)
+            t_a = first_t
+        if t_b > last_t and t_b != t_a:           # ends after the window: move the end to the last candle
+            p_b = p_a + (p_b - p_a) * (last_t - t_a) / (t_b - t_a)
+            t_b = last_t
+        return t_a, float(p_a), t_b, float(p_b)
+
     t0, t1 = pinfo["span"]
-    i0, i1 = idx(t0), len(rows) - 1
+    i0, i1 = idx(max(t0, first_t)), len(rows) - 1
     segs = []
     for seg in pinfo.get("lines") or []:
-        t_a, p_a, t_b, p_b = seg
-        segs.append((idx(t_a), float(p_a), idx(t_b), float(p_b)))
+        t_a, p_a, t_b, p_b = clip(float(seg[0]), float(seg[1]), float(seg[2]), float(seg[3]))
+        segs.append((idx(t_a), p_a, idx(t_b), p_b))
     return {"name": pinfo["name"], "span": (i0, i1), "lines": segs}
 
 
