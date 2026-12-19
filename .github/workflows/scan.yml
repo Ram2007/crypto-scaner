@@ -106,7 +106,7 @@ jobs:
           fi
           # -X theirs: on a state conflict, keep the state this run just produced (the newest data)
 
-      # 3) Build the site folder (dashboard + the two state files it reads)
+      # 3) Build the site folder (dashboard + the state files it reads: state.json, state_short.json, manager_state.json)
       - name: Build site folder
         if: always()
         run: |
@@ -114,6 +114,7 @@ jobs:
           cp index.html site/
           cp manifest.json icon-512.png site/
           cp state.json state_short.json site/ 2>/dev/null || true
+          cp manager_state.json site/ 2>/dev/null || true   # the dashboard reads live stops, ATR and closed trades from it
           cp filters.json site/ 2>/dev/null || true
           touch site/.nojekyll
 
