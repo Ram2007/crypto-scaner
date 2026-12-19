@@ -420,11 +420,11 @@ function lv(t){
   const sh=t.side==='short';
   const stop=t.stop||t.entry*(sh?1.05:0.95);
   const best=t.best||t.entry,atr=t.atr;
-  if(!atr)return {stop,n:0,nx:null,trig:null,atr:true,best:t.best};
-  const g=sh?(t.entry-best)/t.entry*100:(best/t.entry-1)*100,mult=g>5?3:2;
+  const g=sh?(t.entry-best)/t.entry*100:(best/t.entry-1)*100,mult=Math.round(g*1e9)/1e9>5?3:2;
+  if(!atr)return {stop,n:0,nx:null,trig:null,atr:true,best:t.best,mult};
   const cand=sh?best+mult*atr:best-mult*atr;
   const better=sh?cand<stop:cand>stop;
-  return {stop,n:0,nx:better?cand:null,trig:better?cand:stop,hold:cand,atr:true,best:t.best};}
+  return {stop,n:0,nx:better?cand:null,trig:better?cand:stop,hold:cand,atr:true,best:t.best,mult};}
 const pcs=(a,b)=>sg((a/b-1)*100)+'%';
 let S={act:[],his:[],up:0,fn:[]},P={},MG=null;
 const MGR='manager_state.json';   // stop manager: exchange fill price, live stop, step per trade
@@ -499,16 +499,16 @@ function render(){
   const A=S.act.filter(m),H=S.his.filter(m).reverse();let un=0;
   $('nl').textContent=A.filter(t=>t.side==='long').length;$('ns').textContent=A.filter(t=>t.side==='short').length;
   $('open').innerHTML=A.length?A.map(t=>{
-    const sh=t.side==='short',p=P[t.sym],q=lv(t);
+    const sh=t.side==='short',p=P[t.sym],q=lv(t),lk1=sh?(t.entry-q.stop)/t.entry*100:(q.stop/t.entry-1)*100;   // % profit the current stop locks (negative = still a loss stop)
     const pnl=p?(sh?t.entry-p:p-t.entry)*t.qty:null,pc=p?(sh?(t.entry-p)/t.entry:(p/t.entry-1))*100:null;
     if(pnl!==null)un+=pnl;
     const pos=p?(q.nx?Math.max(0,Math.min(100,(p-q.stop)/(q.trig-q.stop)*100)):100):50;
-    const gnow=t.best?(sh?(t.entry-t.best)/t.entry:(t.best/t.entry-1))*100:0,mult=gnow>5?3:2;
-    const stage='trailing '+mult+' ATR'+(t.best?' · best '+fp(t.best):'');
+    const gnow=t.best?Math.round((sh?(t.entry-t.best)/t.entry:(t.best/t.entry-1))*1e11)/1e9:0,mult=gnow>5?3:2;   // same rule as the bot: 3 ATR once best is more than 5% past entry
+    const stage=mult+' ATR trailing'+(!q.nx&&q.hold?' (holds, waits for new '+(sh?'low':'high')+')':'')+(t.best?' · best '+fp(t.best):'');
     return `<div class="c"><div class="row"><span><b>${esc(t.sym)}</b>${tag(t.side,t.strat)}</span><span class="v ${pnl===null?'':cl(pnl)}">${mk(pnl===null?'…':sg(pc)+'% · '+sg(pnl)+' $')}</span></div>
     <div class="bar"><i style="left:${pos}%"></i></div>
-    <div class="row s"><span>Stop ${fp(q.stop)} (${pcs(q.stop,t.entry)})${t.synced?'':' est.'}${t.clamped?' clamped':''}</span><span>Spot ${p?fp(p):'…'}</span><span>Next SL ${q.nx?fp(q.trig)+' ('+pcs(q.trig,t.entry)+')':q.hold?'holds (trail '+fp(q.hold)+')':'waiting ATR'}</span></div>
-    <div class="row s"><span>Entry ${fp(t.entry)}${t.synced?' fill':' signal'}</span><span>${t.live&&t.live.lev?t.live.lev+'x':'–'} · Qty ${+t.qty.toPrecision(5)}</span><span>Stop: ${stage}</span></div>
+    <div class="row s"><span>Stop ${fp(q.stop)} (${pcs(q.stop,t.entry)}) · <b>${q.mult} ATR</b>${t.synced?'':' est.'}${t.clamped?' clamped':''}</span><span>Spot ${p?fp(p):'…'}</span><span>${lk1>=1?'Profit locked '+sg(lk1)+'%':'Next SL '+(q.nx?fp(q.trig)+' ('+pcs(q.trig,t.entry)+')':q.hold?'holds (trail '+fp(q.hold)+')':'waiting ATR')}</span></div>
+    <div class="row s"><span>Entry ${fp(t.entry)}${t.synced?' fill':' signal'}</span><span>${t.live&&t.live.lev?t.live.lev+'x':'–'} · Qty ${+t.qty.toPrecision(5)}</span><span>Best ${t.best?fp(t.best):'–'}</span></div>
     <div class="s">${ts(t.opened)}</div></div>`;}).join(''):'<p class="mu">No open trades</p>';
   $('un').textContent=mk(A.length?sg(un)+' $':'–');$('un').className='big '+(A.length?cl(un):'');
   const w=H.filter(h=>h.pnl>0).length;
