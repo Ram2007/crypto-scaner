@@ -49,14 +49,8 @@ WICK_MAX = 0.25            # lower wick at most 25% of the breakdown candle's hi
 VOL_LOOKBACK = 20          # average volume of the previous 20 candles
 VOL_MULT = 1.5             # breakdown candle volume must be above 1.5x that average
 HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "3"))   # skip if the low that makes the level was set in the last N candles (0 = off)
-ENGULF_LOOKBACK = int(os.environ.get("ENGULF_LOOKBACK", "20"))   # engulfing must make the highest high (bearish) / lowest low (bullish) of this many candles (0 = off)
-ENGULF_VOLUME_MULT = 1.5   # engulfing candle volume must be at least this many times the average of the 20 candles before it
-ENGULF_VOL_LOOKBACK = 20
-ENGULF_BODY_MULT = 1.5   # engulfing candle body must be at least this many times the engulfed candle's body
-ENGULF_SAME_LEVEL_PCT = 2.0   # a level within this % of a level already traded on the coin counts as the same level
 CONFIRM_BREAKOUT = int(os.environ.get("CONFIRM_BREAKOUT", "1"))   # 1 = a 15m breakout trades only after the next 15m candle trades beyond the breakout candle (0 = off)
 CONFIRM_WINDOW = 900000   # one 15m candle, in ms
-ENGULF_SHORT = int(os.environ.get("ENGULF_SHORT", "1"))   # 1 = also short a bearish engulfing candle right under a fresh high (0 = off)
 PATTERN_CANDLE = int(os.environ.get("PATTERN_CANDLE", "0"))   # 1 = enter on candlestick patterns, no 1h / 5m check (0 = off)
 PATTERN_CHART = int(os.environ.get("PATTERN_CHART", "0"))       # 1 = enter on a fresh chart-pattern breakout (0 = off)
 MAX_EXTENSION_PCT = float(os.environ.get("MAX_EXTENSION_PCT", "3.0"))   # entry close may be at most this % beyond the break level
@@ -318,61 +312,6 @@ def closed_candle(row, interval_ms=900000):
     return float(row[0]) + interval_ms <= time.time() * 1000
 
 
-def engulf_signal(k15):
-    """Second short entry: bearish engulfing. On the latest closed 15m candle (i):
-      - the previous candle (i-1) was bullish and candle i is bearish
-      - the bearish body engulfs the bullish body: open >= previous close and
-        close <= previous open
-      - it is AT A HIGH: the highest high of the two pattern candles (i-1 and i) is at or above
-        the highest high of the ENGULF_LOOKBACK (20) candles before them (0 = off)
-    Volume: the engulfing candle's volume must be at least ENGULF_VOLUME_MULT (1.5) x the
-    average volume of the ENGULF_VOL_LOOKBACK (20) candles before it. No wick / 1h / 5m condition. Entry = market short at the candle close,
-    initial stop = this candle's HIGH (never looser than MAX_STOP_PCT, checked by the caller),
-    no target, same profit ladder. The trade's level is this candle's OPEN (a closed 15m
-    candle back above it also exits before +5%); the same level is never traded twice
-    (new_engulf).
-    Returns (candle_time, level, entry_close, stop) or None."""
-    i = len(k15) - 1
-    if i < 1:
-        return None
-    o, h, l, c = (float(x) for x in (k15[i][1], k15[i][2], k15[i][3], k15[i][4]))
-    po, pc = float(k15[i - 1][1]), float(k15[i - 1][4])
-    if not (pc > po and c < o):                              # bullish candle, then bearish candle
-        return None
-    if not (o >= pc and c <= po):                            # bearish body engulfs the bullish body
-        return None
-    if abs(c - o) < ENGULF_BODY_MULT * abs(po - pc):         # engulfing body >= 1.5 x the engulfed body
-        return None
-    if not closed_candle(k15[i]):                            # trade only after the candle has closed
-        return None
-    if ENGULF_VOLUME_MULT:                                   # volume filter on the engulfing candle
-        if i < ENGULF_VOL_LOOKBACK:
-            return None
-        prev_vol = [float(x[5]) for x in k15[i - ENGULF_VOL_LOOKBACK:i]]
-        if float(k15[i][5]) < ENGULF_VOLUME_MULT * (sum(prev_vol) / len(prev_vol)):
-            return None                              # volume below 1.5x the last 20 candles
-    n = ENGULF_LOOKBACK
-    if n:
-        if i < n + 1:
-            return None
-        if max(h, float(k15[i - 1][2])) < max(float(x[2]) for x in k15[i - 1 - n:i - 1]):
-            return None                                  # not at a high
-    level = o
-    return k15[i][0], level, c, h
-
-
-def new_engulf(sym, sig):
-    """Engulfing trades: skip this very candle if already traded, and never trade the same
-    level again (a previous trade on this coin at the same level, within 2%)."""
-    u = used.get(sym)
-    if not u:
-        return True
-    if u.get("t") == sig[0]:
-        return False
-    ref = u.get("lvl")
-    return ref is None or abs(sig[1] - ref) > ENGULF_SAME_LEVEL_PCT / 100 * ref
-
-
 def new_breakout(sym, k15, sig):
     """No trade at a retest: a coin that was already traded may enter again only when a NEW,
     LOWER breakdown level has been set. The same level (or a higher one) is skipped."""
@@ -507,13 +446,9 @@ def finish(sym, t, msg, px):
 def finish_real(sym, t, msg, notify=True):
     """The position is flat on the exchange: report the real fills."""
     _tg = telegram if notify else (lambda *_a, **_k: None)
-    try:
-        px, pnl = fx.realized_exit(sym, "short", t["live"].get("t0") or t.get("opened") or 0)
-    except Exception as e:
-        print(sym, "could not read fills:", e, flush=True)
-        px, pnl = None, 0.0
-    if px is None:
-        px, pnl = t["stop"], 0.0
+    px, pnl, _est = fx.realized_exit_retry(
+        sym, "short", t["live"].get("t0") or t.get("opened") or 0,
+        t["entry"], t["qty"], fallback_px=t.get("stop"))
     pct = (t["entry"] - px) / t["entry"] * 100
     msg = "SHORT " + msg
     text = tg_msgs.closed("Gainers", sym, "short", msg, t["entry"], px, pct, pnl, env=fx.ENV)
@@ -800,7 +735,7 @@ def scan():
     funnel["names"]["no_futures"] = dropped
     funnel["settings"] = FILTERS_USED
     funnel.update(run=RUN_START, total=total, movers=len(cands), btc="ok", breakout=0,
-                  dup=0, retest=0, extended=0, recent=0, engulf=0, pattern=0, structure=0, m5=0, entered=0, failed=0, late=0)
+                  dup=0, retest=0, extended=0, recent=0, pattern=0, structure=0, m5=0, entered=0, failed=0, late=0)
     funnel["no_futures"] = no_fut
     if btc is None:
         funnel["btc"] = "nodata"
@@ -824,16 +759,11 @@ def scan():
                 res = confirm_pending(sym, k15)
                 return res
             sig = entry_signal(k15)
-            engulf = False
-            if ENGULF_SHORT and (not sig or isinstance(sig, str)):
-                e = engulf_signal(k15)                       # bearish engulfing candle
-                if e:
-                    sig, engulf = e, True
             pinfo = None
             if (PATTERN_CANDLE or PATTERN_CHART) and (not sig or isinstance(sig, str)):
                 pinfo = pat.entry_signal(k15, "short", PATTERN_CANDLE, PATTERN_CHART)
                 if pinfo:
-                    sig, engulf = (pinfo["time"], pinfo["level"], pinfo["close"], pinfo["stop"]), "pattern"
+                    sig = (pinfo["time"], pinfo["level"], pinfo["close"], pinfo["stop"])
             if isinstance(sig, str):                       # breakdown rejected: candle quality or extended
                 bump(sig)
                 return None
@@ -841,21 +771,11 @@ def scan():
                 return None
             bump("breakout")
             mark("breakout", sym)
-            if engulf == "pattern":                        # pattern entry: no 1h / 5m check
-                if not new_engulf(sym, sig):
-                    bump("dup")
-                    return None
+            if pinfo:                                      # pattern entry: no 1h / 5m check
                 bump("pattern")
                 mark("pattern", sym)
                 pinfo["label"] = f"Pattern: {pinfo['name']} ({pinfo['kind']})"
                 return k15, sig, pinfo
-            if engulf:                                     # engulfing: no 1h / 5m confirmation
-                if not new_engulf(sym, sig):
-                    bump("dup")
-                    return None
-                bump("engulf")
-                mark("engulf", sym)
-                return k15, sig, {"label": "Engulfing candle"}
             if not new_breakout(sym, k15, sig):
                 bump("dup")
                 return None

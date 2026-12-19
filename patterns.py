@@ -1,5 +1,12 @@
 """Candlestick and chart pattern detection, and the pattern entry rule used by the scanners.
 
+Candlestick patterns detected (only these eight):
+  bullish: Bullish Engulfing, Hammer, Morning Star, Three White Soldiers
+  bearish: Bearish Engulfing, Shooting Star, Evening Star, Three Black Crows
+  Hammer, Shooting Star and the engulfing patterns wait for the next 15m candle to close in their
+  direction; the star / soldiers / crows patterns enter at the close of the completing candle.
+Chart patterns are unchanged.
+
 Input: Binance-style klines, oldest first: [open_time, open, high, low, close, ...].
 
 Location rule (last RANGE_BARS = 50 candles, split into thirds):
@@ -52,14 +59,8 @@ RANGE_BARS = 50
 # One-candle and two-candle patterns wait for the next candle to close in their direction
 # (green for bullish, red for bearish). The entry is at that confirmation candle's close.
 CONFIRM_PATTERNS = {
-    # one candle
-    "Hammer": "bullish", "Inverted Hammer": "bullish", "Dragonfly Doji": "bullish",
-    "Hanging Man": "bearish", "Shooting Star": "bearish", "Gravestone Doji": "bearish",
-    # two candles
-    "Bullish Engulfing": "bullish", "Piercing Pattern": "bullish", "Bullish Harami": "bullish",
-    "Tweezer Bottom": "bullish",
-    "Bearish Engulfing": "bearish", "Dark Cloud Cover": "bearish", "Bearish Harami": "bearish",
-    "Tweezer Top": "bearish",
+    "Hammer": "bullish", "Bullish Engulfing": "bullish",
+    "Shooting Star": "bearish", "Bearish Engulfing": "bearish",
 }
 
 
@@ -195,20 +196,15 @@ def candle_patterns(k):
     lo = min(o, c) - l
     po, ph, pl, pc = _ohlc(k, i - 1)
     pbody = abs(pc - po)
-    prng = ph - pl
     out = []
 
     def add(name, side, bars, pat_low, pat_high):
-        if name == "Hanging Man" and _zone(pat_high, hi50, lo50) != "high":
-            return                                      # hanging man only counts at a high
         if side == "bullish":
             if ZONE_GATE_ENABLED and _zone(pat_low, hi50, lo50) != "low":
                 return
             stop = pat_low
-        elif side == "bearish":
-            stop = pat_high
         else:
-            stop = None
+            stop = pat_high
         out.append({"pattern": name, "side": side, "status": "", "bars": bars, "stop": stop})
 
     prev_bear = pc < po
@@ -217,57 +213,26 @@ def candle_patterns(k):
     cur_bear = c < o
 
     doji = body <= DOJI_BODY * rng
-    small = body <= SMALL_BODY * rng
-    small_real = small and not doji
+    small_real = body <= SMALL_BODY * rng and not doji
     long_lo = lo >= LONG_SHADOW * rng
     long_up = up >= LONG_SHADOW * rng
     short_lo = lo <= SHORT_SHADOW * rng
     short_up = up <= SHORT_SHADOW * rng
 
     # ---- one candle ----
-    if small_real and long_lo and short_up:
-        if prev_bear:
-            add("Hammer", "bullish", 1, l, h)
-        elif prev_bull:
-            add("Hanging Man", "bearish", 1, l, h)
-    if small_real and long_up and short_lo:
-        if prev_bear:
-            add("Inverted Hammer", "bullish", 1, l, h)
-        elif prev_bull:
-            add("Shooting Star", "bearish", 1, l, h)
-    if doji and long_lo and short_up:
-        add("Dragonfly Doji", "bullish", 1, l, h)
-    elif doji and long_up and short_lo:
-        add("Gravestone Doji", "bearish", 1, l, h)
-    elif doji:
-        out.append({"pattern": "Doji", "side": "neutral", "status": "", "bars": 1, "stop": None})
-    elif small_real and up > body and lo > body:
-        out.append({"pattern": "Spinning Top", "side": "neutral", "status": "", "bars": 1, "stop": None})
+    if small_real and long_lo and short_up and prev_bear:
+        add("Hammer", "bullish", 1, l, h)
+    if small_real and long_up and short_lo and prev_bull:
+        add("Shooting Star", "bearish", 1, l, h)
 
     # ---- two candles ----
-    mid_prev = (po + pc) / 2
-    tol = TOL_PCT * c
     pair_lo, pair_hi = min(l, pl), max(h, ph)
     if prev_bear and cur_bull:
         if o <= pc and c >= po and body >= ENGULF_BODY_MULT * pbody and _engulf_volume_ok(k, i):
             add("Bullish Engulfing", "bullish", 2, pair_lo, pair_hi)
-        if o < pl and mid_prev < c < po:
-            add("Piercing Pattern", "bullish", 2, pair_lo, pair_hi)
-        if pbody >= LARGE_BODY * prng and body <= HARAMI_SMALL * pbody \
-                and max(o, c) <= po and min(o, c) >= pc:
-            add("Bullish Harami", "bullish", 2, pair_lo, pair_hi)
-        if abs(l - pl) <= tol:
-            add("Tweezer Bottom", "bullish", 2, pair_lo, pair_hi)
     if prev_bull and cur_bear:
         if o >= pc and c <= po and body >= ENGULF_BODY_MULT * pbody and _engulf_volume_ok(k, i):
             add("Bearish Engulfing", "bearish", 2, pair_lo, pair_hi)
-        if o > ph and po < c < mid_prev:
-            add("Dark Cloud Cover", "bearish", 2, pair_lo, pair_hi)
-        if pbody >= LARGE_BODY * prng and body <= HARAMI_SMALL * pbody \
-                and max(o, c) <= pc and min(o, c) >= po:
-            add("Bearish Harami", "bearish", 2, pair_lo, pair_hi)
-        if abs(h - ph) <= tol:
-            add("Tweezer Top", "bearish", 2, pair_lo, pair_hi)
 
     # ---- three candles ----
     if i >= 2:
