@@ -187,7 +187,7 @@ function allStages(side){
      rejected:[],
      rules:s?['Entry alternative to the 15m breakout: used when the breakout check finds nothing',
               'Candlestick (PATTERN_CANDLE): Bullish Engulfing, Hammer, Morning Star, Three White Soldiers',
-              'Bullish candlestick patterns count only when their lowest low is in the bottom third of the last 50 candles',
+              'Hammer and Bullish Engulfing count only near the lowest low of the last 50 candles (within 15% of the range); Morning Star and Three White Soldiers need all three candles inside the bottom third',
               'Engulfing candles (bullish and bearish) need volume at least 1.5x the average of the 20 candles before them',
               'Engulfing body must be at least 1.5x the body of the candle it engulfs; entry only after the engulfing candle closes',
               'Hammer and Bullish Engulfing: entry only after the next 15m candle closes green, at that close',
@@ -208,6 +208,7 @@ function allStages(side){
 
               'Candlestick entries need NO 1h swing check and NO 5m indicator check',
               'Chart (PATTERN_CHART): Double Top, Head & Shoulders, Descending Triangle, Rising Wedge, Symmetrical Triangle (downward breakdown: high-range rule)',
+              'Shooting Star and Bearish Engulfing count only near the highest high of the last 50 candles (within 15% of the range); Evening Star and Three Black Crows need all three candles inside the top third',
               'Chart patterns count only when their key high is in the top third of the last 50 candles',
               'Chart entry needs breakdown, then retest, then confirmation: the breakdown candle closes below the level on 1.5x volume, price comes back to touch it, then the latest 15m candle closes bearish below it',
               'Breakout candle volume must be at least 1.5x the average of the 20 candles before it',
@@ -425,19 +426,25 @@ function lv(t){
   return {stop,n:0,nx:better?cand:null,trig:better?cand:stop,hold:cand,atr:true,best:t.best,mult};}
 const pcs=(a,b)=>sg((a/b-1)*100)+'%';
 let S={act:[],his:[],up:0,fn:[]},P={},MG=null;
+const win=h=>h.pnl>0||(!h.pnl&&h.pct>0);   // a close recorded with pnl 0 but a positive % move (fills not read yet) is still a win
 const MGR='manager_state.json';   // stop manager: exchange fill price, live stop, step per trade
 async function getJ(u){try{const r=await fetch(u+'?t='+Date.now(),{cache:'no-store'});return r.ok?await r.json():null;}catch(e){return null;}}
 // two scanners: momentum long (after a pump) and momentum short (after a drop)
 const SRC=[['state.json','long','momentum'],['state_short.json','short','momentum']];
 async function loadState(){
   const [D,M]=await Promise.all([Promise.all(SRC.map(x=>getJ(x[0]))),getJ(MGR)]);MG=M;
-  const act=[],his=[];
+  let act=[];const his=[];
   D.forEach((d,i)=>{if(!d)return;const [,side,strat]=SRC[i];
     Object.entries(d.active||{}).forEach(([s,t])=>act.push({...t,sym:s,side,strat}));
     (d.history||[]).forEach(h=>his.push({...h,side,strat}));});
   act.forEach(t=>{const m=MG&&MG.trades&&MG.trades[t.sym];
     t.synced=!!(m&&m.side===t.side&&m.stop);
     if(t.synced){t.entry=m.entry;t.stop=m.stop;t.step=m.step||0;t.qty=m.qty||t.qty;t.clamped=!!m.clamped_pending;if(m.atr)t.atr=m.atr;if(m.best)t.best=m.best;}});
+  // trades the stop manager already closed must not stay in the open list while the scanner state is behind:
+  // same coin + side, closed at/after this trade opened, and the manager no longer holds it
+  const closedByManager=t=>!!(MG&&MG.closed&&!(MG.trades&&MG.trades[t.sym]&&MG.trades[t.sym].side===t.side)&&
+    Object.values(MG.closed).some(c=>c.sym===t.sym&&c.side===t.side&&((c.opened&&c.opened===t.opened)||(c.closed||0)>=(t.opened||0))));
+  act=act.filter(t=>!closedByManager(t));
   // closes only the stop manager recorded (the scanner had lost/never had the trade): add them
   if(MG&&MG.closed)Object.values(MG.closed).forEach(c=>{
     if(his.some(h=>h.sym===c.sym&&(h.opened===c.opened||(h.side===c.side&&Math.abs((h.closed||0)-c.closed)<6e5))))return;
@@ -509,12 +516,12 @@ function render(){
     <div class="row s"><span>Entry ${fp(t.entry)}${t.synced?' fill':' signal'}</span><span>${t.live&&t.live.lev?t.live.lev+'x':'–'} · Qty ${+t.qty.toPrecision(5)}</span><span>Best ${t.best?fp(t.best):'–'}</span></div>
     <div class="s">${ts(t.opened)}</div></div>`;}).join(''):'<p class="mu">No open trades</p>';
   $('un').textContent=mk(A.length?sg(un)+' $':'–');$('un').className='big '+(A.length?cl(un):'');
-  const w=H.filter(h=>h.pnl>0).length;
+  const w=H.filter(h=>win(h)).length;
   [['rl','long'],['rs','short']].forEach(([id,side])=>{const X=H.filter(h=>h.side===side),v=X.reduce((a,h)=>a+h.pnl,0);$(id).textContent=mk(X.length?sg(v)+' $':'–');$(id).className='big '+(X.length?cl(v):'');});
   $('wr').textContent=H.length?Math.round(w/H.length*100)+'% ('+H.length+')':'–';
-  const HT=TAB!=='closed'?[]:SUB==='profit'?H.filter(h=>h.pnl>0):H.filter(h=>h.pnl<=0);
+  const HT=TAB!=='closed'?[]:SUB==='profit'?H.filter(h=>win(h)):H.filter(h=>!win(h));
   $('subtabs').style.display=TAB==='closed'?'flex':'none';
-  $('subtabs').innerHTML=TAB==='closed'?[['profit','Profit ('+H.filter(h=>h.pnl>0).length+')'],['loss','Loss ('+H.filter(h=>h.pnl<=0).length+')']].map(([k,l])=>`<button style="flex:1;padding:8px;${k===SUB?'border-color:var(--tx);font-weight:600':''}" onclick="setSUB('${k}')">${l}</button>`).join(''):'';
+  $('subtabs').innerHTML=TAB==='closed'?[['profit','Profit ('+H.filter(h=>win(h)).length+')'],['loss','Loss ('+H.filter(h=>!win(h)).length+')']].map(([k,l])=>`<button style="flex:1;padding:8px;${k===SUB?'border-color:var(--tx);font-weight:600':''}" onclick="setSUB('${k}')">${l}</button>`).join(''):'';
   $('hist').innerHTML=(HT.length?`<div class="row" style="align-items:center;margin-bottom:8px"><span class="s">${HT.length} trades</span><button onclick="exportHist()">Export history (CSV)</button></div>`:'')+(HT.length?HT.slice(0,60).map(h=>`<div class="c"><div class="row"><span><b>${esc(h.sym)}</b>${tag(h.side,h.strat)}</span><span class="v ${cl(h.pnl)}">${mk(sg(h.pct)+'% · '+sg(h.pnl)+' $')}</span></div>
     <div class="s">${esc(h.msg)}</div><div class="s">${fp(h.entry)} → ${fp(h.exit)}</div><div class="s">Opened ${ts(h.opened)} · Closed ${ts(h.closed)}</div></div>`).join(''):'<p class="mu">No trades here yet</p>');
   $('open').style.display=TAB==='open'?'':'none';$('hist').style.display=TAB==='closed'?'':'none';
