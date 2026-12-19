@@ -9,11 +9,16 @@ Chart patterns are unchanged.
 
 Input: Binance-style klines, oldest first: [open_time, open, high, low, close, ...].
 
-Location rule (last RANGE_BARS = 50 candles, split into thirds):
-  - bullish candlestick patterns: lowest low of the pattern must be in the bottom third;
-  - bullish chart patterns: their key low in the bottom third;
-  - bearish chart patterns: their key high in the top third;
-  - bearish candlestick patterns: no location rule.
+Location rule (last RANGE_BARS = 50 candles, split into thirds), for ALL eight candlestick patterns
+and for chart patterns:
+  - one- and two-candle patterns (Hammer, Shooting Star, Bullish / Bearish Engulfing): only at the
+    extremes, approximately: longs when the pattern's low is within EXTREME_FRAC (15%) of the 50-candle
+    range from the lowest low, shorts when its high is within 15% of the range from the highest high;
+  - three-candle patterns (Morning Star, Three White Soldiers, Evening Star, Three Black Crows): ALL
+    three candles must sit inside the third (longs: the pattern's highest high is still within the
+    bottom third; shorts: its lowest low is still within the top third);
+  - chart patterns: longs need their key low in the bottom third, shorts their key high in the top third;
+  - nothing is taken in the middle third.
   - engulfing patterns (bullish and bearish): the engulfing candle's body must be at least 1.5 x the
     engulfed candle's body, and its volume at least 1.5 x the average of the 20 candles before it.
   - candlestick entries are taken only on a finished candle (close time has passed).
@@ -75,6 +80,7 @@ ENGULF_VOL_LOOKBACK = 20
 BREAKOUT_VOLUME_MULT = 1.5   # breakout candle volume >= 1.5 x the average of the 20 candles before it
 BREAKOUT_VOL_LOOKBACK = 20
 ZONE_FRAC = 1 / 3
+EXTREME_FRAC = 0.15        # Hammer / Shooting Star / engulfing: must be within 15% of the 50-candle range from its low / high
 ZONE_GATE_ENABLED = True   # tests switch this off to confirm a shape is detected before the gate
 
 
@@ -198,12 +204,23 @@ def candle_patterns(k):
     pbody = abs(pc - po)
     out = []
 
-    def add(name, side, bars, pat_low, pat_high):
+    def add(name, side, bars, pat_low, pat_high, whole=False, extreme=False):
+        # location rule (thirds of the last 50 candles): longs only in the bottom third, shorts only in
+        # the top third. one- and two-candle patterns: the pattern only has to reach into the third;
+        # three-candle patterns (whole=True): ALL three candles must sit inside the third.
         if side == "bullish":
-            if ZONE_GATE_ENABLED and _zone(pat_low, hi50, lo50) != "low":
+            if ZONE_GATE_ENABLED and extreme:
+                if hi50 <= lo50 or (pat_low - lo50) / (hi50 - lo50) > EXTREME_FRAC:
+                    return
+            elif ZONE_GATE_ENABLED and _zone(pat_high if whole else pat_low, hi50, lo50) != "low":
                 return
             stop = pat_low
         else:
+            if ZONE_GATE_ENABLED and extreme:
+                if hi50 <= lo50 or (hi50 - pat_high) / (hi50 - lo50) > EXTREME_FRAC:
+                    return
+            elif ZONE_GATE_ENABLED and _zone(pat_low if whole else pat_high, hi50, lo50) != "high":
+                return
             stop = pat_high
         out.append({"pattern": name, "side": side, "status": "", "bars": bars, "stop": stop})
 
@@ -221,18 +238,18 @@ def candle_patterns(k):
 
     # ---- one candle ----
     if small_real and long_lo and short_up and prev_bear:
-        add("Hammer", "bullish", 1, l, h)
+        add("Hammer", "bullish", 1, l, h, extreme=True)
     if small_real and long_up and short_lo and prev_bull:
-        add("Shooting Star", "bearish", 1, l, h)
+        add("Shooting Star", "bearish", 1, l, h, extreme=True)
 
     # ---- two candles ----
     pair_lo, pair_hi = min(l, pl), max(h, ph)
     if prev_bear and cur_bull:
         if o <= pc and c >= po and body >= ENGULF_BODY_MULT * pbody and _engulf_volume_ok(k, i):
-            add("Bullish Engulfing", "bullish", 2, pair_lo, pair_hi)
+            add("Bullish Engulfing", "bullish", 2, pair_lo, pair_hi, extreme=True)
     if prev_bull and cur_bear:
         if o >= pc and c <= po and body >= ENGULF_BODY_MULT * pbody and _engulf_volume_ok(k, i):
-            add("Bearish Engulfing", "bearish", 2, pair_lo, pair_hi)
+            add("Bearish Engulfing", "bearish", 2, pair_lo, pair_hi, extreme=True)
 
     # ---- three candles ----
     if i >= 2:
@@ -245,15 +262,15 @@ def candle_patterns(k):
         mid1 = (o1 + c1) / 2
         tri_lo, tri_hi = min(l1, l2, l), max(h1, h2, h)
         if c1 < o1 and first_large and mid_small and cur_bull and c > mid1:
-            add("Morning Star", "bullish", 3, tri_lo, tri_hi)
+            add("Morning Star", "bullish", 3, tri_lo, tri_hi, whole=True)
         if c1 > o1 and first_large and mid_small and cur_bear and c < mid1:
-            add("Evening Star", "bearish", 3, tri_lo, tri_hi)
+            add("Evening Star", "bearish", 3, tri_lo, tri_hi, whole=True)
         if c1 > o1 and c2 > o2 and c > o and c2 > c1 and c > c2 \
                 and min(o1, c1) <= o2 <= max(o1, c1) and min(o2, c2) <= o <= max(o2, c2):
-            add("Three White Soldiers", "bullish", 3, tri_lo, tri_hi)
+            add("Three White Soldiers", "bullish", 3, tri_lo, tri_hi, whole=True)
         if c1 < o1 and c2 < o2 and c < o and c2 < c1 and c < c2 \
                 and min(o1, c1) <= o2 <= max(o1, c1) and min(o2, c2) <= o <= max(o2, c2):
-            add("Three Black Crows", "bearish", 3, tri_lo, tri_hi)
+            add("Three Black Crows", "bearish", 3, tri_lo, tri_hi, whole=True)
     return out
 
 

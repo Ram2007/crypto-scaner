@@ -31,7 +31,18 @@ def names(rows):
     return {r["pattern"] for r in P.candle_patterns(K(rows))}
 
 
+THREE_LONG = {"Morning Star", "Three White Soldiers"}
+THREE_SHORT = {"Evening Star", "Three Black Crows"}
+
+
 def expect(rows, name):
+    if name in THREE_LONG or name in THREE_SHORT:
+        # three-candle patterns must sit inside the bottom / top third of the 50-candle range
+        if name in THREE_LONG:
+            hist, d = zigzag([200, 100], 47), 100 - min(r[2] for r in rows)
+        else:
+            hist, d = zigzag([100, 200], 47), 200 - max(r[1] for r in rows)
+        rows = path_rows(hist) + [tuple(x + d for x in r) for r in rows]
     if "Engulfing" in name:          # engulfing needs 20 candles of history and 1.5x volume
         rows = [(10.0, 10.1, 9.9, 10.0)] * 20 + list(rows)
         rows[-1] = tuple(rows[-1][:4]) + (200.0,)
@@ -59,21 +70,62 @@ for rows in ([(10, 10.5, 9, 9.2), (9.2, 11.0, 9.15, 9.6)],       # inverted hamm
     assert names(rows) <= NAMES, names(rows)
 print("ok  removed candle patterns are not reported")
 
-# ---- location rule: bullish patterns only at the lows ----
+# ---- location rule: three-candle patterns and chart patterns only ----
 def with_history(closes, tail):
     return K(path_rows(closes) + tail)
 
-rising = zigzag([100, 200], 48)
-falling = zigzag([200, 100], 48)
+rising = zigzag([100, 200], 48)      # ends at the top of the 50-candle range
+falling = zigzag([200, 100], 48)     # ends at the bottom
+midrange = zigzag([100, 200, 150], 24)
+
+def found(hist, tail):
+    return {r["pattern"] for r in P.candle_patterns(with_history(hist, tail))}
+
+def shift(rows, d):
+    return [tuple(x + d for x in r) for r in rows]
+
+morning = [(103.0, 103.2, 100.8, 101.0), (100.8, 101.1, 100.5, 100.9), (101.0, 102.6, 100.9, 102.4)]
+soldiers = [(100.0, 101.1, 99.9, 101.0), (100.6, 102.0, 100.5, 101.9), (101.4, 103.0, 101.3, 102.8)]
+evening = [(197.0, 199.4, 196.8, 199.0), (199.1, 199.5, 198.9, 199.2), (199.0, 199.1, 196.9, 197.2)]
+crows = [(201.5, 201.6, 199.9, 200.0), (200.6, 200.7, 198.9, 199.0), (199.6, 199.7, 197.9, 198.0)]
+LONGS = {"Morning Star": morning, "Three White Soldiers": soldiers}
+SHORTS = {"Evening Star": evening, "Three Black Crows": crows}
+
+for name, tail in LONGS.items():
+    assert name in found(falling, tail), name                       # at the bottom of the range
+    assert name not in found(rising, shift(tail, 98)), name         # at the top: rejected
+    assert name not in found(midrange, shift(tail, 49)), name       # in the middle: rejected
+for name, tail in SHORTS.items():
+    assert name in found(rising, tail), name                        # at the top of the range
+    assert name not in found(falling, shift(tail, -98)), name       # at the bottom: rejected
+    assert name not in found(midrange, shift(tail, -49)), name      # in the middle: rejected
+print("ok  three-candle patterns: longs only in the bottom third, shorts only in the top third")
+# all three candles must sit INSIDE the third: reaching into it is not enough for three-candle patterns
+hi50, lo50 = P._range(with_history(falling, shift(morning, 28)))
+edge = lo50 + (hi50 - lo50) / 3                                   # top edge of the bottom third
+inside = shift(morning, 28)                                       # whole pattern below the edge
+straddle = shift(morning, 31)                                     # low inside the third, high above it
+assert max(r[1] for r in inside) < edge < max(r[1] for r in straddle) and min(r[2] for r in straddle) < edge
+assert "Morning Star" in found(falling, inside) and "Morning Star" not in found(falling, straddle)
+inside_s = shift(evening, -28)
+straddle_s = shift(evening, -31)
+assert "Evening Star" in found(rising, inside_s) and "Evening Star" not in found(rising, straddle_s)
+print("ok  three-candle patterns: a pattern that only partly reaches into the third is rejected")
+
+
+# Hammer, Shooting Star and the engulfing patterns: only near the lowest low / highest high (within 15% of the range)
 hammer_top = [(200.5, 200.6, 199.4, 199.5), (199.0, 199.9, 193.0, 199.8)]
-P.ZONE_GATE_ENABLED = False
-shape = {r["pattern"] for r in P.candle_patterns(with_history(rising, hammer_top))}
-P.ZONE_GATE_ENABLED = True
-gated = {r["pattern"] for r in P.candle_patterns(with_history(rising, hammer_top))}
-assert "Hammer" in shape and "Hammer" not in gated, (shape, gated)
-low_tail = [(100.5, 100.6, 99.4, 99.5), (100.0, 100.9, 97.0, 100.8)]
-assert "Hammer" in {r["pattern"] for r in P.candle_patterns(with_history(falling, low_tail))}
-print("ok  hammer rejected at the top of the range, accepted at the bottom")
+hammer_low = [(100.5, 100.6, 99.4, 99.5), (99.0, 99.9, 93.0, 99.8)]
+hammer_third = shift(hammer_low, 30)      # inside the bottom third but not near the low
+star_low = [(100.0, 100.4, 99.9, 100.3), (100.2, 104.0, 100.1, 100.7)]
+star_top = [(199.5, 200.6, 199.3, 200.5), (199.5, 204.0, 199.5, 200.0)]
+star_third = shift(star_top, -30)         # inside the top third but not near the high
+star_mid = [(150.5, 151.0, 150.3, 150.9), (150.4, 154.0, 150.4, 150.8)]
+assert "Hammer" in found(falling, hammer_low) and "Hammer" not in found(rising, hammer_top)
+assert "Hammer" not in found(falling, hammer_third) and "Hammer" not in found(midrange, shift(hammer_low, 50))
+assert "Shooting Star" in found(rising, star_top) and "Shooting Star" not in found(falling, star_low)
+assert "Shooting Star" not in found(rising, star_third) and "Shooting Star" not in found(rising, star_mid)
+print("ok  hammer / shooting star only at the lowest low / highest high (approximately)")
 
 # ---- engulfing body rule: engulfing body >= 1.5 x the engulfed candle's body ----
 def engulf(rows):
@@ -122,7 +174,6 @@ rows = K(path_rows(hist_down)[:-1] + [(hist_down[-1],) * 4] + tail)
 rows[-1][0] = int(time.time() * 1000)
 assert P.entry_signal(rows, "long", candle_on=True, chart_on=False) is None
 print("ok  forming candle: no entry")
-print("pattern checks passed")
 
 # ---- engulfing volume rule (patterns.py): needs >= 1.5x the average of the 20 candles before it ----
 def engulf_vol(vol, bullish=True):
@@ -134,3 +185,19 @@ def engulf_vol(vol, bullish=True):
 assert "Bullish Engulfing" not in engulf_vol(149.0) and "Bullish Engulfing" in engulf_vol(150.0)
 assert "Bearish Engulfing" not in engulf_vol(149.0, False) and "Bearish Engulfing" in engulf_vol(150.0, False)
 print("ok  engulfing volume: 149 rejected, 150 accepted (long and short)")
+
+# ---- engulfing patterns follow the location rule too ----
+def eng(hist, tail, vol=200.0):
+    """history + a 2-candle tail; the engulfing candle gets volume vol, everything else 100."""
+    rows = path_rows(hist) + list(tail)
+    k = [[i * 900000, r[0], r[1], r[2], r[3], (vol if i == len(rows) - 1 else 100.0)] for i, r in enumerate(rows)]
+    return {r["pattern"] for r in P.candle_patterns(k)}
+
+bull_eng = [(101.0, 101.5, 100.0, 100.2), (100.0, 102.0, 99.8, 101.8)]
+bear_eng = [(199.0, 200.0, 198.5, 199.8), (200.2, 200.5, 198.8, 198.9)]
+assert "Bullish Engulfing" in eng(falling, bull_eng) and "Bullish Engulfing" not in eng(rising, shift(bull_eng, 98))
+assert "Bearish Engulfing" in eng(rising, bear_eng) and "Bearish Engulfing" not in eng(falling, shift(bear_eng, -98))
+assert "Bullish Engulfing" not in eng(falling, shift(bull_eng, 30))     # inside the bottom third, not near the low
+assert "Bearish Engulfing" not in eng(rising, shift(bear_eng, -30))     # inside the top third, not near the high
+print("ok  engulfing: long only at the low, short only at the high (approximately, within 15% of the range)")
+print("pattern checks passed")

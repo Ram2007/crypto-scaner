@@ -57,7 +57,7 @@ Set in `filters.json`, group `"pattern"` (also the dashboard's Settings panel an
 * **Candlestick patterns: no 1h swing check and no 5m indicator check.** A pattern counts when it completes on the
   latest closed 15m candle. Long scanner: bullish patterns (Bullish Engulfing, Hammer, Morning Star, Three White Soldiers). Short scanner: bearish patterns
   (Bearish Engulfing, Shooting Star, Evening Star, Three Black Crows).
-  **Bullish candlestick patterns count only when their lowest low is in the bottom third of the last 50 candles.**
+  **Location rule (last 50 candles split into thirds). Hammer and Bullish Engulfing only near the lowest low (pattern low within 15% of the range from it); Shooting Star and Bearish Engulfing only near the highest high. Three-candle patterns are stricter: for Morning Star and Three White Soldiers all three candles must sit inside the bottom third, and for Evening Star and Three Black Crows all three inside the top third.**
 * **Engulfing patterns: volume rule.** The engulfing candle's volume must be at least 1.5x the average volume of the 20 candles before it. Set by `ENGULF_VOLUME_MULT` (1.5) and `ENGULF_VOL_LOOKBACK` (20) in `patterns.py`.
 * **Chart patterns: breakout, then retest, then confirmation.** Entry is not taken on the breakout candle itself.
   1. The breakout candle closes through the pattern level (long: previous close <= level < close; short: the reverse),
