@@ -34,7 +34,7 @@ Entry rule (entry_signal):
     other side of the level from the latest close (long: previous close <= level < latest
     close; short: previous close >= level > latest close). Forming patterns never trade.
 Two- and three-candle patterns (engulfing, stars, soldiers, crows) are additionally confirmed by the
-1m market structure (structure_1m_ok) + 5m EMA 9/20 trend (ema_5m_ok), checked by the scanners at entry time.
+1m market structure (structure_1m_ok) + BTC 15m check (btc_15m_ok), checked by the scanners at entry time.
 This module does not place orders. The scanners call entry_signal() and decide.
 """
 
@@ -84,18 +84,15 @@ BREAKOUT_VOL_LOOKBACK = 20
 ZONE_FRAC = 1 / 3
 
 # ---------- 5m market structure confirmation (two- and three-candle patterns) ----------
-EMA_5M_FAST = 9           # 5m EMA trend filter: EMA 9 above EMA 20 (long) / below (short)
-EMA_5M_SLOW = 20
-EMA_5M_MIN = 30           # closed 5m candles needed for a stable EMA 20
 BTC_REQUIRE_EMA20_50 = True   # BTC 15m check also needs EMA 20 above (long) / below (short) EMA 50
 BTC_RSI_PERIOD = 14
 BTC_15M_MIN = 60              # closed BTC 15m candles needed (EMA 50 + RSI warm-up)
 STRUCT_1M_BARS = 10        # last 10 closed 1m candles = an older half of 5 and a newer half of 5
-STRUCT_PATTERNS = {        # patterns that must also pass structure_1m_ok, ema_5m_ok and btc_15m_ok at entry time
+STRUCT_PATTERNS = {        # patterns that must also pass structure_1m_ok and btc_15m_ok at entry time
     "Hammer", "Shooting Star", "Bullish Engulfing", "Bearish Engulfing",
     "Morning Star", "Evening Star", "Three White Soldiers", "Three Black Crows",
 }
-SKIP_1M_STRUCTURE = {"Bullish Engulfing", "Bearish Engulfing"}   # two-candle patterns: no 1m structure check (5m EMA and BTC 15m still apply)
+SKIP_1M_STRUCTURE = {"Bullish Engulfing", "Bearish Engulfing"}   # two-candle patterns: no 1m structure check (the BTC 15m check still applies)
 EXTREME_FRAC = 0.15        # Hammer / Shooting Star / engulfing: must be within 15% of the 50-candle range from its low / high
 ZONE_GATE_ENABLED = True   # tests switch this off to confirm a shape is detected before the gate
 
@@ -584,14 +581,3 @@ def structure_ok(k, side, bars):
 def structure_1m_ok(k1, side):
     """1m market structure confirmation: HH + HL (long) / LH + LL (short) on the last STRUCT_1M_BARS closed 1m candles."""
     return structure_ok(k1, side, STRUCT_1M_BARS)
-
-
-def ema_5m_ok(k5, side):
-    """5m EMA trend confirmation on CLOSED 5m candles: long needs EMA 9 > EMA 20, short EMA 9 < EMA 20."""
-    if len(k5) < EMA_5M_MIN:
-        return False
-    closes = [float(r[4]) for r in k5]
-    fast, slow = _ema(closes, EMA_5M_FAST), _ema(closes, EMA_5M_SLOW)
-    if fast is None or slow is None:
-        return False
-    return fast > slow if side == "long" else fast < slow

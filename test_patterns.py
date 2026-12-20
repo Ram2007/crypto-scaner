@@ -202,7 +202,7 @@ assert "Bearish Engulfing" not in eng(rising, shift(bear_eng, -30))     # inside
 print("ok  engulfing: long only at the low, short only at the high (approximately, within 15% of the range)")
 print("pattern checks passed")
 
-# ---- confirmation: 1m market structure (HH+HL / LH+LL) AND 5m EMA 9 vs EMA 20 ----
+# ---- confirmation: 1m market structure (HH+HL / LH+LL), not for engulfing; plus the BTC 15m check ----
 def kk(rows, step):
     return [[i * step, o, h, l, c, 100.0] for i, (o, h, l, c) in enumerate(rows)]
 
@@ -228,14 +228,7 @@ assert not P.structure_1m_ok(last_red, "long")
 assert not P.structure_1m_ok(m1_up[:8], "long")                             # fewer than 10 closed 1m candles
 print("ok  1m structure: HH+HL (long) / LH+LL (short) with a matching last candle")
 
-# --- 5m EMA: EMA 9 > EMA 20 for longs, < for shorts (needs 30 closed 5m candles) ---
-k5_up, k5_down = kk(ramp(10.0, 12.0, 40), 300000), kk(ramp(12.0, 10.0, 40), 300000)
-assert P.ema_5m_ok(k5_up, "long") and not P.ema_5m_ok(k5_up, "short")
-assert P.ema_5m_ok(k5_down, "short") and not P.ema_5m_ok(k5_down, "long")
-sag = kk(ramp(14.0, 10.0, 30) + ramp(10.0, 10.8, 6), 300000)               # long fall, only a small bounce: EMA 9 still < EMA 20
-assert not P.ema_5m_ok(sag, "long")
-assert not P.ema_5m_ok(k5_up[:20], "long")                                  # fewer than 30 closed 5m candles
-print("ok  5m EMA: EMA 9 > EMA 20 (long) / EMA 9 < EMA 20 (short)")
+assert not hasattr(P, "ema_5m_ok")      # the 5m EMA check was removed
 
 assert P.STRUCT_PATTERNS == {"Hammer", "Shooting Star", "Bullish Engulfing", "Bearish Engulfing", "Morning Star",
                              "Evening Star", "Three White Soldiers", "Three Black Crows"}
