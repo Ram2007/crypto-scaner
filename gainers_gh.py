@@ -57,8 +57,8 @@ HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "1"))   # skip i
 MAX_EXTENSION_PCT = float(os.environ.get("MAX_EXTENSION_PCT", "3.0"))   # entry close may be at most this % beyond the break level
 
 # ---------- 1h trend ----------
-SWING_COUNT = 2            # market structure: compare the last 2 confirmed 1h swing highs / lows
-SWING_N = 2                # 1h swing high = higher than 2 bars on each side
+SWING_COUNT = 0            # market structure: compare the last 2 confirmed 1h swing highs / lows
+SWING_N = 0                # 1h swing high = higher than 2 bars on each side
 
 # ---------- 5m confirmation (set any value to 0 to turn that indicator OFF) ----------
 EMA_FAST, EMA_SLOW = 12, 26   # trend EMAs; 0 in either = EMA check off
