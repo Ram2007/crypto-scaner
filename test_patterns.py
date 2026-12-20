@@ -201,3 +201,62 @@ assert "Bullish Engulfing" not in eng(falling, shift(bull_eng, 30))     # inside
 assert "Bearish Engulfing" not in eng(rising, shift(bear_eng, -30))     # inside the top third, not near the high
 print("ok  engulfing: long only at the low, short only at the high (approximately, within 15% of the range)")
 print("pattern checks passed")
+
+# ---- confirmation: 1m market structure (HH+HL / LH+LL) AND 5m EMA 9 vs EMA 20 ----
+def kk(rows, step):
+    return [[i * step, o, h, l, c, 100.0] for i, (o, h, l, c) in enumerate(rows)]
+
+def ramp(a, b, n):
+    out, prev = [], a
+    for i in range(1, n + 1):
+        c = a + (b - a) * i / n
+        out.append((prev, max(prev, c) + 0.03, min(prev, c) - 0.03, c))
+        prev = c
+    return out
+
+# --- 1m structure: 10 candles = older 5 + newer 5 ---
+m1_up = kk([(10.0, 10.2, 9.9, 10.1), (10.1, 10.3, 10.0, 10.2), (10.2, 10.3, 10.0, 10.1), (10.1, 10.3, 10.0, 10.2), (10.2, 10.3, 10.0, 10.2),   # older half
+            (10.2, 10.5, 10.1, 10.4), (10.4, 10.6, 10.3, 10.5), (10.5, 10.7, 10.3, 10.6), (10.6, 10.8, 10.4, 10.7), (10.7, 10.9, 10.5, 10.8)], 60000)  # newer: HH + HL, green
+assert P.structure_1m_ok(m1_up, "long") and not P.structure_1m_ok(m1_up, "short")
+m1_down = kk([(10.8, 10.9, 10.6, 10.7), (10.7, 10.8, 10.5, 10.6), (10.6, 10.7, 10.4, 10.5), (10.5, 10.7, 10.4, 10.6), (10.6, 10.7, 10.4, 10.5),
+              (10.5, 10.5, 10.2, 10.3), (10.3, 10.4, 10.1, 10.2), (10.2, 10.3, 10.0, 10.1), (10.1, 10.2, 9.9, 10.0), (10.0, 10.1, 9.7, 9.8)], 60000)  # LH + LL, red
+assert P.structure_1m_ok(m1_down, "short") and not P.structure_1m_ok(m1_down, "long")
+hh_only = m1_up[:5] + kk([(10.2, 10.6, 9.8, 10.4), (10.4, 10.7, 9.7, 10.5), (10.5, 10.8, 9.9, 10.6), (10.6, 10.9, 10.0, 10.7), (10.7, 11.0, 10.1, 10.8)], 60000)  # HH but lower low
+assert not P.structure_1m_ok(hh_only, "long")
+last_red = m1_up[:9] + kk([(10.8, 10.9, 10.5, 10.6)], 60000)                # HH + HL but the latest 1m candle is red
+assert not P.structure_1m_ok(last_red, "long")
+assert not P.structure_1m_ok(m1_up[:8], "long")                             # fewer than 10 closed 1m candles
+print("ok  1m structure: HH+HL (long) / LH+LL (short) with a matching last candle")
+
+# --- 5m EMA: EMA 9 > EMA 20 for longs, < for shorts (needs 30 closed 5m candles) ---
+k5_up, k5_down = kk(ramp(10.0, 12.0, 40), 300000), kk(ramp(12.0, 10.0, 40), 300000)
+assert P.ema_5m_ok(k5_up, "long") and not P.ema_5m_ok(k5_up, "short")
+assert P.ema_5m_ok(k5_down, "short") and not P.ema_5m_ok(k5_down, "long")
+sag = kk(ramp(14.0, 10.0, 30) + ramp(10.0, 10.8, 6), 300000)               # long fall, only a small bounce: EMA 9 still < EMA 20
+assert not P.ema_5m_ok(sag, "long")
+assert not P.ema_5m_ok(k5_up[:20], "long")                                  # fewer than 30 closed 5m candles
+print("ok  5m EMA: EMA 9 > EMA 20 (long) / EMA 9 < EMA 20 (short)")
+
+assert P.STRUCT_PATTERNS == {"Hammer", "Shooting Star", "Bullish Engulfing", "Bearish Engulfing", "Morning Star",
+                             "Evening Star", "Three White Soldiers", "Three Black Crows"}
+assert P.SKIP_1M_STRUCTURE == {"Bullish Engulfing", "Bearish Engulfing"} and P.SKIP_1M_STRUCTURE <= P.STRUCT_PATTERNS
+print("ok  confirmation applies to all eight patterns; the 1m structure check is skipped for the two-candle engulfing patterns")
+print("confirmation checks passed")
+
+# ---- BTC 15m check (all eight candlestick patterns): EMA 9/21, close vs EMA 20, RSI 50, EMA 20/50 ----
+def btc(prices):
+    return [[i * 900000, p, p + 5, p - 5, p, 100.0] for i, p in enumerate(prices)]
+
+up_p = [60000 + i * 20 for i in range(80)]                  # steady rise
+down_p = [62000 - i * 20 for i in range(80)]                # steady fall
+assert P.btc_15m_ok(btc(up_p), "long") and not P.btc_15m_ok(btc(up_p), "short")
+assert P.btc_15m_ok(btc(down_p), "short") and not P.btc_15m_ok(btc(down_p), "long")
+# a dip below EMA 20 on the last candle: long rejected (close < EMA 20) even though EMA 9 / EMA 20 / RSI trend up
+dip = up_p[:-1] + [up_p[-2] - 500]
+assert not P.btc_15m_ok(btc(dip), "long")
+# a bounce after a long fall: EMA 20 is still below EMA 50 (and RSI is not above 50), so a long is rejected
+bounce = [62000 - i * 20 for i in range(70)] + [60600 + i * 25 for i in range(10)]
+assert not P.btc_15m_ok(btc(bounce), "long")
+print("ok  BTC 15m: long needs EMA9>EMA21, close>EMA20, RSI>50, EMA20>EMA50; short is the mirror")
+assert not P.btc_15m_ok(btc(up_p[:40]), "long")             # fewer than 60 closed BTC 15m candles
+print("btc checks passed")

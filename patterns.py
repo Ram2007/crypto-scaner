@@ -33,6 +33,8 @@ Entry rule (entry_signal):
     that confirmation close. The previous 15m close must be on the
     other side of the level from the latest close (long: previous close <= level < latest
     close; short: previous close >= level > latest close). Forming patterns never trade.
+Two- and three-candle patterns (engulfing, stars, soldiers, crows) are additionally confirmed by the
+1m market structure (structure_1m_ok) + 5m EMA 9/20 trend (ema_5m_ok), checked by the scanners at entry time.
 This module does not place orders. The scanners call entry_signal() and decide.
 """
 
@@ -80,6 +82,20 @@ ENGULF_VOL_LOOKBACK = 20
 BREAKOUT_VOLUME_MULT = 1.5   # breakout candle volume >= 1.5 x the average of the 20 candles before it
 BREAKOUT_VOL_LOOKBACK = 20
 ZONE_FRAC = 1 / 3
+
+# ---------- 5m market structure confirmation (two- and three-candle patterns) ----------
+EMA_5M_FAST = 9           # 5m EMA trend filter: EMA 9 above EMA 20 (long) / below (short)
+EMA_5M_SLOW = 20
+EMA_5M_MIN = 30           # closed 5m candles needed for a stable EMA 20
+BTC_REQUIRE_EMA20_50 = True   # BTC 15m check also needs EMA 20 above (long) / below (short) EMA 50
+BTC_RSI_PERIOD = 14
+BTC_15M_MIN = 60              # closed BTC 15m candles needed (EMA 50 + RSI warm-up)
+STRUCT_1M_BARS = 10        # last 10 closed 1m candles = an older half of 5 and a newer half of 5
+STRUCT_PATTERNS = {        # patterns that must also pass structure_1m_ok, ema_5m_ok and btc_15m_ok at entry time
+    "Hammer", "Shooting Star", "Bullish Engulfing", "Bearish Engulfing",
+    "Morning Star", "Evening Star", "Three White Soldiers", "Three Black Crows",
+}
+SKIP_1M_STRUCTURE = {"Bullish Engulfing", "Bearish Engulfing"}   # two-candle patterns: no 1m structure check (5m EMA and BTC 15m still apply)
 EXTREME_FRAC = 0.15        # Hammer / Shooting Star / engulfing: must be within 15% of the 50-candle range from its low / high
 ZONE_GATE_ENABLED = True   # tests switch this off to confirm a shape is detected before the gate
 
@@ -478,7 +494,7 @@ def entry_signal(k, side, candle_on=True, chart_on=True):
             start = k[-p["bars"]][0]
             return {"kind": "candle", "name": p["pattern"], "side": want, "time": t,
                     "close": close, "level": o_last, "stop": stop, "line": "open of the pattern's last candle",
-                    "how": f"{p['pattern']} completed on the latest 15m candle (no 1h or 5m check)",
+                    "how": f"{p['pattern']} completed on the latest 15m candle (no 1h check)",
                     "span": (start, t), "lines": []}
         # confirmed entries: the one-candle pattern is on the candle before the latest, and the latest
         # candle must close in the pattern's direction (green for bullish, red for bearish)
@@ -496,10 +512,86 @@ def entry_signal(k, side, candle_on=True, chart_on=True):
             return {"kind": "candle", "name": p["pattern"], "side": want, "time": t,
                     "close": close, "level": o_last, "stop": stop, "line": "open of the confirmation candle",
                     "how": (f"{p['pattern']} at the {where}, confirmed by the next 15m candle closing "
-                            f"{colour} at {close:g} (no 1h or 5m check)"),
+                            f"{colour} at {close:g} (no 1h check)"),
                     "span": (k[-2][0], t), "lines": []}
     return None
 
 
 def analyze(k):
     return {"candles": candle_patterns(k), "chart": chart_patterns(k)}
+
+
+def _ema(vals, n):
+    """Exponential moving average of vals (oldest first), seeded with the first n-value average."""
+    if len(vals) < n:
+        return None
+    e = sum(vals[:n]) / n
+    k = 2 / (n + 1)
+    for v in vals[n:]:
+        e = v * k + e * (1 - k)
+    return e
+
+
+def _rsi(closes, n=14):
+    """Wilder RSI of the last close (oldest first); None if there are not enough candles."""
+    if len(closes) < n + 1:
+        return None
+    gains = [max(closes[i] - closes[i - 1], 0.0) for i in range(1, len(closes))]
+    losses = [max(closes[i - 1] - closes[i], 0.0) for i in range(1, len(closes))]
+    ag, al = sum(gains[:n]) / n, sum(losses[:n]) / n
+    for g, l in zip(gains[n:], losses[n:]):
+        ag, al = (ag * (n - 1) + g) / n, (al * (n - 1) + l) / n
+    if al == 0:
+        return 100.0
+    return 100 - 100 / (1 + ag / al)
+
+
+def btc_15m_ok(btc15, side):
+    """BTC 15m check on CLOSED BTCUSDT 15m candles (oldest first); used for all eight candlestick patterns.
+    long : EMA 9 > EMA 21, close > EMA 20 (direction), RSI(14) > 50 (momentum) and, if BTC_REQUIRE_EMA20_50, EMA 20 > EMA 50.
+    short: the mirror image (EMA 9 < EMA 21, close < EMA 20, RSI < 50, EMA 20 < EMA 50)."""
+    if len(btc15) < BTC_15M_MIN:
+        return False
+    closes = [float(r[4]) for r in btc15]
+    e9, e21, e20, e50 = _ema(closes, 9), _ema(closes, 21), _ema(closes, 20), _ema(closes, 50)
+    rsi = _rsi(closes, BTC_RSI_PERIOD)
+    if None in (e9, e21, e20, e50, rsi):
+        return False
+    close = closes[-1]
+    if side == "long":
+        return e9 > e21 and close > e20 and rsi > 50 and (e20 > e50 or not BTC_REQUIRE_EMA20_50)
+    return e9 < e21 and close < e20 and rsi < 50 and (e20 < e50 or not BTC_REQUIRE_EMA20_50)
+
+
+def structure_ok(k, side, bars):
+    """Market structure on CLOSED candles (oldest first): the last `bars` candles are split into an
+    older and a newer half.
+      long : the newer half makes a higher high AND a higher low, and the latest candle closes green;
+      short: the newer half makes a lower high AND a lower low, and the latest candle closes red."""
+    if len(k) < bars:
+        return False
+    rows = k[-bars:]
+    half = bars // 2
+    old, new = rows[:half], rows[half:]
+    hi = lambda b: max(float(r[2]) for r in b)
+    lo = lambda b: min(float(r[3]) for r in b)
+    last_o, last_c = float(rows[-1][1]), float(rows[-1][4])
+    if side == "long":
+        return hi(new) > hi(old) and lo(new) > lo(old) and last_c > last_o
+    return hi(new) < hi(old) and lo(new) < lo(old) and last_c < last_o
+
+
+def structure_1m_ok(k1, side):
+    """1m market structure confirmation: HH + HL (long) / LH + LL (short) on the last STRUCT_1M_BARS closed 1m candles."""
+    return structure_ok(k1, side, STRUCT_1M_BARS)
+
+
+def ema_5m_ok(k5, side):
+    """5m EMA trend confirmation on CLOSED 5m candles: long needs EMA 9 > EMA 20, short EMA 9 < EMA 20."""
+    if len(k5) < EMA_5M_MIN:
+        return False
+    closes = [float(r[4]) for r in k5]
+    fast, slow = _ema(closes, EMA_5M_FAST), _ema(closes, EMA_5M_SLOW)
+    if fast is None or slow is None:
+        return False
+    return fast > slow if side == "long" else fast < slow

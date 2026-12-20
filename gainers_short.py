@@ -51,7 +51,8 @@ VOL_MULT = 1.5             # breakdown candle volume must be above 1.5x that ave
 HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "3"))   # skip if the low that makes the level was set in the last N candles (0 = off)
 CONFIRM_BREAKOUT = int(os.environ.get("CONFIRM_BREAKOUT", "1"))   # 1 = a 15m breakout trades only after the next 15m candle trades beyond the breakout candle (0 = off)
 CONFIRM_WINDOW = 900000   # one 15m candle, in ms
-PATTERN_CANDLE = int(os.environ.get("PATTERN_CANDLE", "0"))   # 1 = enter on candlestick patterns, no 1h / 5m check (0 = off)
+PATTERN_CANDLE = int(os.environ.get("PATTERN_CANDLE", "0"))   # 1 = enter on candlestick patterns, no 1h check (0 = off)
+CONFIRM_5M_PATTERN = int(os.environ.get("CONFIRM_5M_PATTERN", "1"))   # 1 = engulfing / star / soldiers / crows also need 1m structure (HH+HL / LH+LL) and 5m EMA 9 vs EMA 20 to agree (0 = off)
 PATTERN_CHART = int(os.environ.get("PATTERN_CHART", "0"))       # 1 = enter on a fresh chart-pattern breakout (0 = off)
 MAX_EXTENSION_PCT = float(os.environ.get("MAX_EXTENSION_PCT", "3.0"))   # entry close may be at most this % beyond the break level
 
@@ -771,7 +772,17 @@ def scan():
                 return None
             bump("breakout")
             mark("breakout", sym)
-            if pinfo:                                      # pattern entry: no 1h / 5m check
+            if pinfo:                                      # pattern entry: no 1h check
+                if CONFIRM_5M_PATTERN and pinfo["name"] in pat.STRUCT_PATTERNS:     # all candlestick patterns: 1m structure + 5m EMA + BTC 15m
+                    if pinfo["name"] not in pat.SKIP_1M_STRUCTURE and \
+                            not pat.structure_1m_ok(closed_klines(sym, "1m", 20), "short"):   # 1m: HH+HL / LH+LL (not for 2-candle patterns)
+                        return None
+                    if not pat.ema_5m_ok(closed_klines(sym, "5m", 60), "short"):          # 5m: EMA 9 vs EMA 20
+                        return None
+                    if not pat.btc_15m_ok(closed_klines("BTCUSDT", "15m", 100), "short"):  # BTC 15m trend / momentum
+                        return None
+                    bump("m5")
+                    mark("m5", sym)
                 bump("pattern")
                 mark("pattern", sym)
                 pinfo["label"] = f"Pattern: {pinfo['name']} ({pinfo['kind']})"
