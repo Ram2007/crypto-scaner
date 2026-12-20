@@ -48,11 +48,11 @@ BODY_OUT_MIN = 0.5         # at least 50% of the breakdown candle body must be b
 WICK_MAX = 0.25            # lower wick at most 25% of the breakdown candle's high-low range
 VOL_LOOKBACK = 20          # average volume of the previous 20 candles
 VOL_MULT = 1.5             # breakdown candle volume must be above 1.5x that average
-HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "3"))   # skip if the low that makes the level was set in the last N candles (0 = off)
+HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "1"))   # skip if the low that makes the level was set in the last N candles (0 = off)
 CONFIRM_BREAKOUT = int(os.environ.get("CONFIRM_BREAKOUT", "1"))   # 1 = a 15m breakout trades only after the next 15m candle trades beyond the breakout candle (0 = off)
 CONFIRM_WINDOW = 900000   # one 15m candle, in ms
 PATTERN_CANDLE = int(os.environ.get("PATTERN_CANDLE", "0"))   # 1 = enter on candlestick patterns, no 1h check (0 = off)
-CONFIRM_5M_PATTERN = int(os.environ.get("CONFIRM_5M_PATTERN", "1"))   # 1 = engulfing / star / soldiers / crows also need 1m structure (HH+HL / LH+LL, not for engulfing) and the BTC 15m check to agree (0 = off)
+CONFIRM_5M_PATTERN = int(os.environ.get("CONFIRM_5M_PATTERN", "1"))   # 1 = engulfing / star / soldiers / crows also need the BTC 15m check to agree (0 = off)
 PATTERN_CHART = int(os.environ.get("PATTERN_CHART", "0"))       # 1 = enter on a fresh chart-pattern breakout (0 = off)
 MAX_EXTENSION_PCT = float(os.environ.get("MAX_EXTENSION_PCT", "3.0"))   # entry close may be at most this % beyond the break level
 
@@ -598,25 +598,37 @@ def expire_pending():
 
 
 def confirm_pending(sym, k15):
-    """Second step of a 15m breakout. The candle right after the breakout candle must trade
-    below the breakout candle's low, the latest close must still be beyond it, and the price must not be too far past
-    the level. Otherwise the breakout is cancelled. Returns the same shape as a breakout, or None."""
+    """Second step of a 15m breakout. As soon as the candle right after the breakout candle trades below the
+    breakout candle's low (it does not have to close), the trade is taken at the current price, provided the
+    price is still below that low and not too far past the level. If that candle ends without trading below
+    the low, the breakout is cancelled. Returns the same shape as a breakout, or None (keep waiting)."""
     p = pending[sym]
     bt = p["bt"]
-    win = next((r for r in k15 if r[0] == bt + CONFIRM_WINDOW), None)
-    if win is None:
-        if k15 and k15[-1][0] >= bt + 2 * CONFIRM_WINDOW:   # the window candle never appeared
+    w0 = bt + CONFIRM_WINDOW                                # open of the confirmation candle
+    now = int(time.time() * 1000)
+    if now < w0:
+        return None                                         # the confirmation candle has not started yet
+    rows = md.klines(sym, "1m", 30, start_ms=w0)            # fresh 1m candles (never cached)
+    inwin = [r for r in rows if r[0] < w0 + CONFIRM_WINDOW]
+    if not inwin:
+        if now >= w0 + CONFIRM_WINDOW:
             pending.pop(sym, None)
             bump("pending_cancel")
-        return None                                         # not closed yet: keep waiting
+        return None
+    traded_below = min(float(r[3]) for r in inwin) < p["b_low"]
+    price = float(rows[-1][4])                              # latest 1m close = current price
+    if not traded_below:
+        if now >= w0 + CONFIRM_WINDOW:                      # the confirmation candle ended without breaking the low
+            pending.pop(sym, None)
+            bump("pending_cancel")
+        return None                                         # still forming: keep waiting
     pending.pop(sym, None)
-    close = float(k15[-1][4])
     lvl = p["lvl"]
-    if not (float(win[3]) < p["b_low"] and close < p["b_low"]) or (lvl / close - 1) * 100 > MAX_EXTENSION_PCT:
+    if price >= p["b_low"] or (lvl / price - 1) * 100 > MAX_EXTENSION_PCT:
         bump("pending_cancel")
         return None
     bump("pending_ok")
-    return k15, (bt, lvl, close, p["stop"]), {"label": "15m breakout (confirmed)"}
+    return k15, (bt, lvl, price, p["stop"]), {"label": "15m breakout (confirmed)"}
 
 
 def adopt_untracked():
@@ -773,10 +785,7 @@ def scan():
             bump("breakout")
             mark("breakout", sym)
             if pinfo:                                      # pattern entry: no 1h check
-                if CONFIRM_5M_PATTERN and pinfo["name"] in pat.STRUCT_PATTERNS:     # all candlestick patterns: 1m structure (not engulfing) + BTC 15m
-                    if pinfo["name"] not in pat.SKIP_1M_STRUCTURE and \
-                            not pat.structure_1m_ok(closed_klines(sym, "1m", 20), "short"):   # 1m: HH+HL / LH+LL (not for 2-candle patterns)
-                        return None
+                if CONFIRM_5M_PATTERN and pinfo["name"] in pat.STRUCT_PATTERNS:     # all candlestick patterns: BTC 15m check
                     if not pat.btc_15m_ok(closed_klines("BTCUSDT", "15m", 100), "short"):  # BTC 15m trend / momentum
                         return None
                     bump("m5")
