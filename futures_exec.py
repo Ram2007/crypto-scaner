@@ -736,6 +736,21 @@ def open_trade(sym, side, usd, loss_pct, tp_pct, key=None, price_hint=None, stop
                                     price_hint=price_hint, stop_px=stop_px)
 
 
+def _find_entry_by_cid(sym, cid):
+    """Find an entry order by client id after an unknown outcome. Binance can answer
+    -2013 for a moment after a successful order, so retry briefly. If the order is
+    still missing, Binance never received it: no trade is opened."""
+    for attempt in range(4):
+        try:
+            return _req("GET", "/fapi/v1/order", {"symbol": sym, "origClientOrderId": cid})
+        except ApiError as e:
+            if e.code != -2013:
+                raise
+            if attempt < 3:
+                _sleep(1.0 * (attempt + 1))        # waits 1 s, 2 s, 3 s
+    raise Skip(f"{sym}: entry order was not received by Binance after a timeout; no trade opened")
+
+
 def _open_trade_unlocked(sym, side, usd, loss_pct, tp_pct, key=None, price_hint=None, stop_px=None):
     """Market entry, then an exchange-side stop and target. Never leaves a naked position:
     if the stop cannot be placed the position is closed again.
@@ -789,7 +804,7 @@ def _open_trade_unlocked(sym, side, usd, loss_pct, tp_pct, key=None, price_hint=
             if not e.unknown and e.code != -4116:        # -4116 duplicate client id
                 raise
             log.warning("%s entry outcome unknown/duplicate (%s): checking by client id", sym, e)
-            o = _req("GET", "/fapi/v1/order", {"symbol": sym, "origClientOrderId": cid})
+            o = _find_entry_by_cid(sym, cid)
         q = {}
         for _ in range(5):
             q = _req("GET", "/fapi/v1/order", {"symbol": sym, "orderId": o["orderId"]})
