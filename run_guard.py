@@ -9,7 +9,7 @@ import json
 import os
 import time
 
-MIN_RUN_GAP = int(os.environ.get("MIN_RUN_GAP", "300"))  # seconds
+MIN_RUN_GAP = int(os.environ.get("MIN_RUN_GAP", "0"))  # seconds
 
 
 def too_soon(paths):
