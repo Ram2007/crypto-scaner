@@ -982,3 +982,25 @@ def realized_exit(sym, side, since_ms):
                if t.get("commissionAsset") == "USDT")
     pnl = sum(float(t["realizedPnl"]) for t in xs) - fees
     return px, pnl
+
+
+def realized_exit_retry(sym, side, since_ms, entry, qty, fallback_px=None, tries=4):
+    """Exit price and net PnL of a closed trade, as (px, pnl, estimated).
+
+    Fills can appear on the exchange a moment after the position closes, so the fill
+    lookup is retried. If no fills are found, the exit is estimated from fallback_px
+    (the last stop) and estimated=True is returned, so the caller can mark it as such."""
+    for attempt in range(tries):
+        try:
+            px, pnl = realized_exit(sym, side, since_ms)
+        except Exception as e:                       # noqa: BLE001
+            log.warning("%s realized_exit try %d failed: %s", sym, attempt + 1, e)
+            px, pnl = None, 0.0
+        if px:
+            return px, pnl, False
+        _sleep(1.5 * (attempt + 1))
+    est_px = float(fallback_px or entry)
+    direction = 1 if side == "long" else -1
+    est_pnl = direction * (est_px - float(entry)) * float(qty)
+    log.warning("%s no fills found after %d tries: exit estimated at %s", sym, tries, est_px)
+    return est_px, est_pnl, True
