@@ -805,16 +805,33 @@ def _open_trade_unlocked(sym, side, usd, loss_pct, tp_pct, key=None, price_hint=
                 raise
             log.warning("%s entry outcome unknown/duplicate (%s): checking by client id", sym, e)
             o = _find_entry_by_cid(sym, cid)
-        q = {}
+        # The POST answer (newOrderRespType=RESULT) already carries status, executedQty and
+        # avgPrice, so use it first. Binance can answer -2013 ("Order does not exist") for a
+        # moment after a successful order, so that lookup is tolerated, never fatal: once the
+        # entry is accepted, a stop MUST be placed, or the position is left unprotected.
+        q = o if o.get("status") == "FILLED" else {}
         for _ in range(5):
-            q = _req("GET", "/fapi/v1/order", {"symbol": sym, "orderId": o["orderId"]})
+            if q.get("status") == "FILLED":
+                break
+            try:
+                q = _req("GET", "/fapi/v1/order", {"symbol": sym, "orderId": o["orderId"]})
+            except ApiError as e:
+                if e.code != -2013:
+                    raise
+                log.warning("%s: order %s not indexed yet (-2013), retrying", sym, o["orderId"])
+                q = {}
             if q.get("status") == "FILLED":
                 break
             _sleep(0.5)
-        filled = Decimal(str(q.get("executedQty", "0")))
+        filled = Decimal(str(q.get("executedQty", "0") or "0"))
         entry = float(q.get("avgPrice", 0) or 0)
         if filled <= 0 or entry <= 0:                   # fall back to the position itself
-            pos = [p for p in positions(sym) if p["side"] == side]
+            pos = []
+            for attempt in range(5):                    # the position can also lag behind
+                pos = [p for p in positions(sym) if p["side"] == side]
+                if pos:
+                    break
+                _sleep(1.0 * (attempt + 1))
             if not pos:
                 raise ApiError(f"entry order {o['orderId']} not filled: {q}")
             filled, entry = Decimal(str(pos[0]["qty"])), pos[0]["entry"]
