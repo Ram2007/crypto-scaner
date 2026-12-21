@@ -45,10 +45,10 @@ VOL_MAX_PCT_BTC = 5.0
 # ---------- 15m entry ----------
 LOOKBACK_15M = 50          # breakdown low = lowest low of the 50 candles BEFORE the breakdown candle (latest 3 included)
 BODY_OUT_MIN = 0.5         # at least 50% of the breakdown candle body must be below the breakdown level
-WICK_MAX = 0.25            # lower wick at most 25% of the breakdown candle's high-low range
+WICK_MAX = 0.25            # no longer used: candle wicks are not checked
 VOL_LOOKBACK = 20          # average volume of the previous 20 candles
 VOL_MULT = 1.5             # breakdown candle volume must be above 1.5x that average
-HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "1"))   # skip if the low that makes the level was set in the last N candles (0 = off)
+HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "0"))   # skip if the low that makes the level was set in the last N candles (0 = off)
 CONFIRM_BREAKOUT = int(os.environ.get("CONFIRM_BREAKOUT", "1"))   # 1 = a 15m breakout trades only after the next 15m candle trades beyond the breakout candle (0 = off)
 CONFIRM_WINDOW = 900000   # one 15m candle, in ms
 PATTERN_CANDLE = int(os.environ.get("PATTERN_CANDLE", "0"))   # 1 = enter on candlestick patterns, no 1h check (0 = off)
@@ -275,22 +275,22 @@ def entry_signal(k15):
     """15m breakdown on the latest closed candle (i). All must hold:
       - close below the lowest low of the 50 candles before it (the latest 3 are NOT skipped)
       - at least 50% of the candle body is below the breakdown level
-      - lower wick at most 25% of the candle's high-low range
       - volume above 1.5x the average volume of the 20 candles before it
     Returns (candle_time, breakdown_level, entry_close, stop=breakdown candle HIGH), None when there is
     no breakdown, or a reason string when a breakdown is rejected:
-      "candle"   - candle body, lower wick or volume is not good enough
+      "candle"   - candle body or volume is not good enough
       "extended" - the close is more than MAX_EXTENSION_PCT below the level
       "recent"   - the breakdown level (lowest low) was set in the last HIGH_RECENT_CANDLES candles
     """
     i = len(k15) - 1
     if i < LOOKBACK_15M:
         return None
-    lvl = min(float(c[3]) for c in k15[i - LOOKBACK_15M:i])
-    o, h, l, c, v = (float(x) for x in (k15[i][1], k15[i][2], k15[i][3], k15[i][4], k15[i][5]))
+    lvl = min(trail.body_low(c) for c in k15[i - LOOKBACK_15M:i])
+    o, c, v = float(k15[i][1]), float(k15[i][4]), float(k15[i][5])
+    h, l = trail.body_high(k15[i]), trail.body_low(k15[i])     # bodies only, no wicks
     if c >= lvl:
         return None
-    if HIGH_RECENT_CANDLES and min(float(x[3]) for x in k15[i - HIGH_RECENT_CANDLES:i]) <= lvl:
+    if HIGH_RECENT_CANDLES and min(trail.body_low(x) for x in k15[i - HIGH_RECENT_CANDLES:i]) <= lvl:
         return "recent"                                       # the level low was made in the last N candles
     body = o - c
     rng = h - l
@@ -298,14 +298,12 @@ def entry_signal(k15):
         return "candle"
     if (min(o, lvl) - c) / body < BODY_OUT_MIN:          # part of the body below the level
         return "candle"
-    if (c - l) / rng > WICK_MAX:                         # lower wick
-        return "candle"
     vols = [float(x[5]) for x in k15[i - VOL_LOOKBACK:i]]
     if v <= VOL_MULT * sum(vols) / len(vols):            # volume
         return "candle"
     if (lvl / c - 1) * 100 > MAX_EXTENSION_PCT:          # too far below the level
         return "extended"
-    return k15[i][0], lvl, c, h                          # initial stop = breakdown candle HIGH
+    return k15[i][0], lvl, c, h                          # initial stop = breakdown candle HIGH (wick)
 
 
 def closed_candle(row, interval_ms=900000):
@@ -314,14 +312,8 @@ def closed_candle(row, interval_ms=900000):
 
 
 def new_breakout(sym, k15, sig):
-    """No trade at a retest: a coin that was already traded may enter again only when a NEW,
-    LOWER breakdown level has been set. The same level (or a higher one) is skipped."""
-    u = used.get(sym)
-    if not u:
-        return True
-    ref = u["lvl"] if u.get("lvl") is not None else sig[1]     # legacy record: judge against this level
-    return sig[1] < ref
-
+    """Retest rule removed: a coin can trade again at any breakout level."""
+    return True
 
 def _swing_points(vals, high=True, n=SWING_N):
     out = []
@@ -538,8 +530,8 @@ def manage(sym, t):
         return True
     for c in [x for x in k if x[0] > t["last"]]:
         t["last"] = c[0]
-        h, l, cl = float(c[2]), float(c[3]), float(c[4])
-        if h >= t["stop"]:                      # price stop: breakdown candle high first, then the ladder
+        h, l, cl = float(c[2]), float(c[3]), float(c[4])  # wicks, same level type as the stop
+        if h >= t["stop"]:                    # price stop: breakdown candle high first, then the ladder
             finish(sym, t, stop_reason(t, "STOP HIT (breakdown candle high)"), t["stop"])
             return False
         if t["step"] == 0 and t.get("level") is not None and cl > t["level"]:  # or a candle CLOSE above the level
@@ -615,7 +607,7 @@ def confirm_pending(sym, k15):
             pending.pop(sym, None)
             bump("pending_cancel")
         return None
-    traded_below = min(float(r[3]) for r in inwin) < p["b_low"]
+    traded_below = min(trail.body_low(r) for r in inwin) < p["b_low"]
     price = float(rows[-1][4])                              # latest 1m close = current price
     if not traded_below:
         if now >= w0 + CONFIRM_WINDOW:                      # the confirmation candle ended without breaking the low
@@ -808,7 +800,7 @@ def scan():
             if CONFIRM_BREAKOUT:                          # wait for the confirmation candle
                 bar = next(r for r in k15 if r[0] == sig[0])
                 pending[sym] = {"bt": sig[0], "lvl": sig[1], "close": sig[2], "stop": sig[3],
-                                "b_low": float(bar[3])}
+                                "b_low": trail.body_low(bar)}
                 bump("pending")
                 return None
             return k15, sig, {"label": "15m breakout"}

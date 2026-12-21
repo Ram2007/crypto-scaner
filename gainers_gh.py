@@ -45,7 +45,7 @@ VOL_MAX_PCT_BTC = 5.0
 # ---------- 15m entry ----------
 LOOKBACK_15M = 50          # breakout high = highest high of the 50 candles BEFORE the breakout candle (latest 3 included)
 BODY_OUT_MIN = 0.5         # at least 50% of the breakout candle body must be above the breakout level
-WICK_MAX = 0.25            # upper wick at most 25% of the breakout candle's high-low range
+WICK_MAX = 0.25            # no longer used: candle wicks are not checked
 VOL_LOOKBACK = 20          # average volume of the previous 20 candles
 VOL_MULT = 1.25             # breakout candle volume must be above 1.5x that average
 PATTERN_CANDLE = int(os.environ.get("PATTERN_CANDLE", "0"))   # 1 = enter on candlestick patterns, no 1h check (0 = off)
@@ -53,7 +53,7 @@ CONFIRM_5M_PATTERN = int(os.environ.get("CONFIRM_5M_PATTERN", "1"))   # 1 = engu
 PATTERN_CHART = int(os.environ.get("PATTERN_CHART", "0"))       # 1 = enter on a fresh chart-pattern breakout (0 = off)
 CONFIRM_BREAKOUT = int(os.environ.get("CONFIRM_BREAKOUT", "1"))   # 1 = a 15m breakout trades only after the next 15m candle trades beyond the breakout candle (0 = off)
 CONFIRM_WINDOW = 900000   # one 15m candle, in ms
-HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "1"))   # skip if the high that makes the level was set in the last N candles (0 = off)
+HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "0"))   # skip if the high that makes the level was set in the last N candles (0 = off)
 MAX_EXTENSION_PCT = float(os.environ.get("MAX_EXTENSION_PCT", "3.0"))   # entry close may be at most this % beyond the break level
 
 # ---------- 1h trend ----------
@@ -278,22 +278,22 @@ def entry_signal(k15):
     """15m breakout on the latest closed candle (i). All must hold:
       - close above the highest high of the 50 candles before it (the latest 3 are NOT skipped)
       - at least 50% of the candle body is above the breakout level
-      - upper wick at most 25% of the candle's high-low range
       - volume above 1.5x the average volume of the 20 candles before it
     Returns (candle_time, breakout_level, entry_close, stop=breakout candle LOW), None when there is
     no breakout, or a reason string when a breakout is rejected:
-      "candle"   - candle body, upper wick or volume is not good enough
+      "candle"   - candle body or volume is not good enough
       "extended" - the close is more than MAX_EXTENSION_PCT above the level
       "recent"   - the breakout level (highest high) was set in the last HIGH_RECENT_CANDLES candles
     """
     i = len(k15) - 1
     if i < LOOKBACK_15M:
         return None
-    lvl = max(float(c[2]) for c in k15[i - LOOKBACK_15M:i])
-    o, h, l, c, v = (float(x) for x in (k15[i][1], k15[i][2], k15[i][3], k15[i][4], k15[i][5]))
+    lvl = max(trail.body_high(c) for c in k15[i - LOOKBACK_15M:i])
+    o, c, v = float(k15[i][1]), float(k15[i][4]), float(k15[i][5])
+    h, l = trail.body_high(k15[i]), trail.body_low(k15[i])     # bodies only, no wicks
     if c <= lvl:
         return None
-    if HIGH_RECENT_CANDLES and max(float(x[2]) for x in k15[i - HIGH_RECENT_CANDLES:i]) >= lvl:
+    if HIGH_RECENT_CANDLES and max(trail.body_high(x) for x in k15[i - HIGH_RECENT_CANDLES:i]) >= lvl:
         return "recent"                                       # the level high was made in the last N candles
     body = c - o
     rng = h - l
@@ -301,14 +301,12 @@ def entry_signal(k15):
         return "candle"
     if (c - max(o, lvl)) / body < BODY_OUT_MIN:           # part of the body above the level
         return "candle"
-    if (h - c) / rng > WICK_MAX:                         # upper wick
-        return "candle"
     vols = [float(x[5]) for x in k15[i - VOL_LOOKBACK:i]]
     if v <= VOL_MULT * sum(vols) / len(vols):            # volume
         return "candle"
     if (c / lvl - 1) * 100 > MAX_EXTENSION_PCT:          # too far past the level
         return "extended"
-    return k15[i][0], lvl, c, l                          # initial stop = breakout candle LOW
+    return k15[i][0], lvl, c, l                          # initial stop = breakout candle LOW (wick)
 
 
 def closed_candle(row, interval_ms=900000):
@@ -317,14 +315,8 @@ def closed_candle(row, interval_ms=900000):
 
 
 def new_breakout(sym, k15, sig):
-    """No trade at a retest: a coin that was already traded may enter again only when a NEW,
-    HIGHER breakout level has been set. The same level (or a lower one) is skipped."""
-    u = used.get(sym)
-    if not u:
-        return True
-    ref = u["lvl"] if u.get("lvl") is not None else sig[1]     # legacy record: judge against this level
-    return sig[1] > ref
-
+    """Retest rule removed: a coin can trade again at any breakout level."""
+    return True
 
 def _swing_points(vals, high=True, n=SWING_N):
     out = []
@@ -540,8 +532,8 @@ def manage(sym, t):
         return True
     for c in [x for x in k if x[0] > t["last"]]:
         t["last"] = c[0]
-        h, l, cl = float(c[2]), float(c[3]), float(c[4])
-        if l <= t["stop"]:                      # price stop: breakout candle low first, then the ladder
+        h, l, cl = float(c[2]), float(c[3]), float(c[4])  # wicks, same level type as the stop
+        if l <= t["stop"]:                    # price stop: breakout candle low first, then the ladder
             finish(sym, t, stop_reason(t, "STOP HIT (breakout candle low)"), t["stop"])
             return False
         if t["step"] == 0 and t.get("level") is not None and cl < t["level"]:  # or a candle CLOSE below the level
@@ -617,7 +609,7 @@ def confirm_pending(sym, k15):
             pending.pop(sym, None)
             bump("pending_cancel")
         return None
-    traded_above = max(float(r[2]) for r in inwin) > p["b_high"]
+    traded_above = max(trail.body_high(r) for r in inwin) > p["b_high"]
     price = float(rows[-1][4])                              # latest 1m close = current price
     if not traded_above:
         if now >= w0 + CONFIRM_WINDOW:                      # the confirmation candle ended without breaking the high
@@ -810,7 +802,7 @@ def scan():
             if CONFIRM_BREAKOUT:                          # wait for the confirmation candle
                 bar = next(r for r in k15 if r[0] == sig[0])
                 pending[sym] = {"bt": sig[0], "lvl": sig[1], "close": sig[2], "stop": sig[3],
-                                "b_high": float(bar[2])}
+                                "b_high": trail.body_high(bar)}
                 bump("pending")
                 return None
             return k15, sig, {"label": "15m breakout"}
