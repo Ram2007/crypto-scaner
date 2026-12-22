@@ -881,10 +881,15 @@ def scan():
                     close, stop, tp, qty = live["entry"], live["stop"], live["tp"], live["qty"]
                     risk = close - stop
                     note = "\nRECOVERED: the entry had filled on the exchange, now tracked"
+            # how this trade was entered, kept for the dashboard split (pattern / breakout)
+            _pin = swings if isinstance(swings, dict) and swings.get("kind") else None
             active[sym] = {
                 "entry": close, "stop": stop, "level": lvl, "risk": risk,
                 "tp_px": tp, "qty": qty, "ref_entry": ref_entry, "last": k15[-1][0],
                 "opened": int(time.time() * 1000), "step": 0, "live": live, "init_stop": stop,
+                "entry_type": "pattern" if _pin else "breakout",
+                "pattern": _pin["name"] if _pin else None,
+                "pattern_kind": _pin["kind"] if _pin else None,
             }
             if LIVE and live is None:          # order failed: do not track a trade
                 active.pop(sym, None)

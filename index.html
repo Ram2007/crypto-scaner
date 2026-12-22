@@ -111,6 +111,7 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--b);border-r
 <div class="c"><div class="s">Unrealized P/L</div><div class="big" id="un">–</div></div>
 <div class="c"><div class="s">Win rate</div><div class="big" id="wr">–</div></div>
 </div>
+<div class="c" style="margin:8px 0"><div class="s">Realized by entry type (closed trades)</div><div id="byType" style="margin-top:6px"><span class="s">–</span></div></div>
 <div id="mkt">
 <h2>FILTERS (coins left after each step, last run)</h2>
 <div class="c" id="fun" style="border:2px solid var(--mu)"></div>
@@ -448,7 +449,7 @@ async function loadState(){
   // closes only the stop manager recorded (the scanner had lost/never had the trade): add them
   if(MG&&MG.closed)Object.values(MG.closed).forEach(c=>{
     if(his.some(h=>h.sym===c.sym&&(h.opened===c.opened||(h.side===c.side&&Math.abs((h.closed||0)-c.closed)<6e5))))return;
-    his.push({sym:c.sym,msg:c.msg,entry:c.entry,exit:c.exit,pct:c.pct,pnl:c.pnl,opened:c.opened,closed:c.closed,side:c.side,strat:'momentum'});});
+    his.push({sym:c.sym,msg:c.msg,entry:c.entry,exit:c.exit,pct:c.pct,pnl:c.pnl,opened:c.opened,closed:c.closed,side:c.side,strat:'momentum',type:c.type,pattern:c.pattern,pattern_kind:c.pattern_kind});});
   his.sort((a,b)=>(a.closed||0)-(b.closed||0));
   const up=Math.max(0,...D.map(d=>(d&&d.updated)||0)),run=Math.max(0,...D.map(d=>(d&&d.last_run)||0));
   LR=Math.max(0,...D.map(d=>(d&&(d.run_done||d.last_run))||0));
@@ -498,6 +499,26 @@ function drawFunnel(){
     ${notes?`<div class="s" style="margin-top:8px">${notes}</div>`:''}
     <div class="s">Latest scanner run: ${t(Math.max(0,...F.map(f=>v(f,'run')||0)))}</div>`;
 }
+function typeKey(h){
+  if(!h.type) return 'before';
+  if(h.type==='pattern') return h.pattern_kind==='chart'?'chart':'candle';
+  return 'breakout';
+}
+const TYPE_LABEL={candle:'Candlestick patterns',chart:'Chart patterns',breakout:'Breakout (no pattern)',before:'Before tagging'};
+function drawTypes(H){
+  const groups={candle:[],chart:[],breakout:[],before:[]};
+  H.forEach(h=>groups[typeKey(h)].push(h));
+  const row=k=>{const X=groups[k],v=X.reduce((a,h)=>a+(h.pnl||0),0),w=X.filter(h=>win(h)).length;
+    return `<div class="row" style="margin:4px 0"><span>${TYPE_LABEL[k]} <span class="s">(${X.length})</span></span>`+
+      (X.length?`<span class="v ${cl(v)}">${mk(sg(v)+' $')} <span class="s">${Math.round(w/X.length*100)}% win</span></span>`:'<span class="s">–</span>')+`</div>`;};
+  const byName={};
+  groups.candle.concat(groups.chart).forEach(h=>{const n=h.pattern||'unknown';(byName[n]=byName[n]||[]).push(h);});
+  const names=Object.entries(byName).sort((a,b)=>b[1].reduce((s,h)=>s+(h.pnl||0),0)-a[1].reduce((s,h)=>s+(h.pnl||0),0));
+  const nameRows=names.map(([n,X])=>{const v=X.reduce((a,h)=>a+(h.pnl||0),0);
+    return `<div class="row s"><span>${esc(n)} (${X.length})</span><span class="v ${cl(v)}">${sg(v)} $</span></div>`;}).join('');
+  $('byType').innerHTML=['candle','chart','breakout','before'].map(row).join('')+
+    (nameRows?'<div class="s" style="margin-top:8px">By pattern</div>'+nameRows:'');
+}
 function render(){
   drawFunnel();
   const m=()=>true;
@@ -519,6 +540,7 @@ function render(){
   const w=H.filter(h=>win(h)).length;
   [['rl','long'],['rs','short']].forEach(([id,side])=>{const X=H.filter(h=>h.side===side),v=X.reduce((a,h)=>a+h.pnl,0);$(id).textContent=mk(X.length?sg(v)+' $':'–');$(id).className='big '+(X.length?cl(v):'');});
   $('wr').textContent=H.length?Math.round(w/H.length*100)+'% ('+H.length+')':'–';
+  drawTypes(H);
   const HT=TAB!=='closed'?[]:SUB==='profit'?H.filter(h=>win(h)):H.filter(h=>!win(h));
   $('subtabs').style.display=TAB==='closed'?'flex':'none';
   $('subtabs').innerHTML=TAB==='closed'?[['profit','Profit ('+H.filter(h=>win(h)).length+')'],['loss','Loss ('+H.filter(h=>!win(h)).length+')']].map(([k,l])=>`<button style="flex:1;padding:8px;${k===SUB?'border-color:var(--tx);font-weight:600':''}" onclick="setSUB('${k}')">${l}</button>`).join(''):'';

@@ -297,7 +297,9 @@ class StopManager:
                   "tp_px": t.get("tp_px"), "opened": t.get("opened") or self._now_ms(),
                   "lvl_checked": t.get("last"), "t0": (t.get("live") or {}).get("t0"),
                   "best": None, "last_ms": None, "src": None, "stop": t.get("stop"),
-                  "init_stop": t.get("init_stop"), "origin": "scanner"}
+                  "init_stop": t.get("init_stop"), "origin": "scanner",
+                  "entry_type": t.get("entry_type"), "pattern": t.get("pattern"),
+                  "pattern_kind": t.get("pattern_kind")}
             log.info("ADOPT %s %s from %s: entry=%s step=%s qty=%s", sym, side, m["file"],
                      p(tr["entry"]), tr["step"], tr["qty"])
         else:
@@ -345,7 +347,9 @@ class StopManager:
         self.state["closed"][f"{sym}|{tr.get('opened')}"] = {
             "sym": sym, "side": side, "msg": msg, "entry": tr["entry"], "exit": px,
             "pct": round(pct, 3), "pnl": round(pnl, 3), "opened": tr.get("opened"),
-            "closed": self._now_ms(), "step": tr.get("step", 0), "notified": True}
+            "closed": self._now_ms(), "step": tr.get("step", 0), "notified": True,
+            "type": tr.get("entry_type"), "pattern": tr.get("pattern"),
+            "pattern_kind": tr.get("pattern_kind")}
         self.trades.pop(sym, None)
         self.mark_dirty()
         log.info("FINISHED %s %s: %s exit=%s pnl=%+.2f", sym, side, msg, p(px), pnl)
