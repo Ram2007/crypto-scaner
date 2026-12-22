@@ -9,16 +9,14 @@ Chart patterns are unchanged.
 
 Input: Binance-style klines, oldest first: [open_time, open, high, low, close, ...].
 
-Location rule (last RANGE_BARS = 50 candles, split into thirds), for ALL eight candlestick patterns
-and for chart patterns:
-  - one- and two-candle patterns (Hammer, Shooting Star, Bullish / Bearish Engulfing): only at the
-    extremes, approximately: longs when the pattern's low is within EXTREME_FRAC (15%) of the 50-candle
-    range from the lowest low, shorts when its high is within 15% of the range from the highest high;
-  - three-candle patterns (Morning Star, Three White Soldiers, Evening Star, Three Black Crows): ALL
-    three candles must sit inside the third (longs: the pattern's highest high is still within the
-    bottom third; shorts: its lowest low is still within the top third);
-  - chart patterns: longs need their key low in the bottom third, shorts their key high in the top third;
-  - nothing is taken in the middle third.
+Location rule (support and resistance zones, see sr_zones), for ALL eight candlestick patterns
+and for chart patterns. The 50-candle high and low are NOT used:
+  - support / resistance zones come from pivot clusters (pivot = swing high or low with 3 candles on
+    each side, zone = pivots within 0.30% of each other, at least 2 touches);
+  - longs: the pattern's lowest low must sit inside a support zone;
+  - shorts: the pattern's highest high must sit inside a resistance zone;
+  - chart patterns: longs need their key low at a support zone, shorts their key high at a resistance zone;
+  - no zone, no trade.
   - engulfing patterns (bullish and bearish): the engulfing candle's body must be at least 1.5 x the
     engulfed candle's body, and its volume at least 1.5 x the average of the 20 candles before it.
   - candlestick entries are taken only on a finished candle (close time has passed).
@@ -81,7 +79,12 @@ ENGULF_VOL_LOOKBACK = 20
 # ---------- chart-pattern breakout volume rule ----------
 BREAKOUT_VOLUME_MULT = 1.5   # breakout candle volume >= 1.5 x the average of the 20 candles before it
 BREAKOUT_VOL_LOOKBACK = 20
-ZONE_FRAC = 1 / 3
+# ---------- support & resistance zones (pivot clusters, same method as the S/R script) ----------
+SR_PIVOT_LEFT = 3
+SR_PIVOT_RIGHT = 3
+SR_CLUSTER_PCT = 0.30      # pivots within 0.30% of a zone's average join it
+SR_TOUCH_PCT = 0.30        # a price counts as 'at the zone' within 0.30% of its band
+SR_MIN_TOUCHES = 2
 
 # ---------- 5m market structure confirmation (two- and three-candle patterns) ----------
 BTC_15M_MIN = 30              # closed BTC 15m candles needed for a stable EMA 21
@@ -89,7 +92,6 @@ STRUCT_PATTERNS = {        # patterns that must also pass btc_15m_ok at entry ti
     "Hammer", "Shooting Star", "Bullish Engulfing", "Bearish Engulfing",
     "Morning Star", "Evening Star", "Three White Soldiers", "Three Black Crows",
 }
-EXTREME_FRAC = 0.15        # Hammer / Shooting Star / engulfing: must be within 15% of the 50-candle range from its low / high
 ZONE_GATE_ENABLED = True   # tests switch this off to confirm a shape is detected before the gate
 
 
@@ -98,13 +100,54 @@ def _range(k):
     return max(float(r[2]) for r in rows), min(float(r[3]) for r in rows)
 
 
-def _zone(price, hi, lo):
-    if hi <= lo:
-        return "mid"
-    pos = (price - lo) / (hi - lo)
-    if pos <= ZONE_FRAC:
+def _cluster(pivots):
+    """Group pivots whose prices are within SR_CLUSTER_PCT of the group's average -> zones."""
+    if not pivots:
+        return []
+    pivots = sorted(pivots, key=lambda x: x["price"])
+    groups, cur = [], [pivots[0]]
+    for p in pivots[1:]:
+        avg = sum(x["price"] for x in cur) / len(cur)
+        if abs(p["price"] - avg) / avg * 100 <= SR_CLUSTER_PCT:
+            cur.append(p)
+        else:
+            groups.append(cur)
+            cur = [p]
+    groups.append(cur)
+    zones = []
+    for g in groups:
+        prices = [x["price"] for x in g]
+        zones.append({"low": min(prices), "high": max(prices), "touches": len(g)})
+    return [z for z in zones if z["touches"] >= SR_MIN_TOUCHES]
+
+
+def sr_zones(k):
+    """(support zones, resistance zones) from the pivots in k (oldest first, closed candles).
+    A swing low is lower than the lows of SR_PIVOT_LEFT candles before it and not higher than the
+    lows of SR_PIVOT_RIGHT candles after it; a swing high is the mirror image. The last
+    SR_PIVOT_RIGHT candles cannot be pivots yet, so they never count."""
+    highs = [float(r[2]) for r in k]
+    lows = [float(r[3]) for r in k]
+    L, R = SR_PIVOT_LEFT, SR_PIVOT_RIGHT
+    sup, res = [], []
+    for i in range(L, len(k) - R):
+        if highs[i] > max(highs[i - L:i]) and highs[i] >= max(highs[i + 1:i + 1 + R]):
+            res.append({"price": highs[i]})
+        if lows[i] < min(lows[i - L:i]) and lows[i] <= min(lows[i + 1:i + 1 + R]):
+            sup.append({"price": lows[i]})
+    return _cluster(sup), _cluster(res)
+
+
+def _in_zone(price, zones):
+    tol = SR_TOUCH_PCT / 100
+    return any(z["low"] * (1 - tol) <= price <= z["high"] * (1 + tol) for z in zones)
+
+
+def _sr_label(price, sup, res):
+    """'low' = price is at a support zone, 'high' = at a resistance zone, 'mid' = neither."""
+    if _in_zone(price, sup):
         return "low"
-    if pos >= 1 - ZONE_FRAC:
+    if _in_zone(price, res):
         return "high"
     return "mid"
 
@@ -200,7 +243,7 @@ def candle_patterns(k):
     (bullish) or highest high (bearish)}. Bullish results must sit at the lows."""
     if len(k) < 2:
         return []
-    hi50, lo50 = _range(k)
+    sup, res = sr_zones(k)
     i = len(k) - 1
     o, h, l, c = _ohlc(k, i)
     rng = h - l
@@ -214,21 +257,14 @@ def candle_patterns(k):
     out = []
 
     def add(name, side, bars, pat_low, pat_high, whole=False, extreme=False):
-        # location rule (thirds of the last 50 candles): longs only in the bottom third, shorts only in
-        # the top third. one- and two-candle patterns: the pattern only has to reach into the third;
-        # three-candle patterns (whole=True): ALL three candles must sit inside the third.
+        # location rule: longs only when the pattern's lowest low sits at a support zone,
+        # shorts only when its highest high sits at a resistance zone (see sr_zones)
         if side == "bullish":
-            if ZONE_GATE_ENABLED and extreme:
-                if hi50 <= lo50 or (pat_low - lo50) / (hi50 - lo50) > EXTREME_FRAC:
-                    return
-            elif ZONE_GATE_ENABLED and _zone(pat_high if whole else pat_low, hi50, lo50) != "low":
+            if ZONE_GATE_ENABLED and _sr_label(pat_low, sup, res) != "low":
                 return
             stop = pat_low
         else:
-            if ZONE_GATE_ENABLED and extreme:
-                if hi50 <= lo50 or (hi50 - pat_high) / (hi50 - lo50) > EXTREME_FRAC:
-                    return
-            elif ZONE_GATE_ENABLED and _zone(pat_low if whole else pat_high, hi50, lo50) != "high":
+            if ZONE_GATE_ENABLED and _sr_label(pat_high, sup, res) != "high":
                 return
             stop = pat_high
         out.append({"pattern": name, "side": side, "status": "", "bars": bars, "stop": stop})
@@ -321,6 +357,7 @@ def chart_patterns(k):
     the latest candle), lines (segments [t0, p0, t1, p1] to draw)."""
     if len(k) < 30:
         return []
+    sup, res = sr_zones(k)                  # zones use the full history passed in
     k = k[-CHART_BARS:]
     n = len(k)
     last = n - 1
@@ -328,12 +365,11 @@ def chart_patterns(k):
     L = [float(r[3]) for r in k]
     C = [float(r[4]) for r in k]
     close = C[-1]
-    hi50, lo50 = _range(k)
     T = lambda idx: k[idx][0]
     out = []
 
     def add(name, side, status, key, line, level, stop, start_idx, lines):
-        z = _zone(key, hi50, lo50)
+        z = _sr_label(key, sup, res)
         if ZONE_GATE_ENABLED:
             if side == "bullish" and z != "low":
                 return
@@ -423,7 +459,7 @@ def chart_patterns(k):
                         "lower trend line", ly, high_key, s, [upper_seg, lower_seg])
                 else:
                     out.append({"pattern": "Symmetrical Triangle", "side": "neutral", "status": "forming",
-                                "zone": _zone(centre, hi50, lo50), "line": "upper trend line",
+                                "zone": _sr_label(centre, sup, res), "line": "upper trend line",
                                 "level": uy, "stop": low_key, "span": (T(s), T(last)),
                                 "lines": [upper_seg, lower_seg]})
             elif th > FLAT_PCT and tl > FLAT_PCT and sl > sh:
