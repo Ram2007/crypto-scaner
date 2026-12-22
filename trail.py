@@ -22,6 +22,16 @@ LOCK_OFFSET = 5            # lock = gain - LOCK_OFFSET
 LOCK_CAP = 95              # the lock stops rising here (reached at +100% gain)
 
 
+def body_high(row):
+    """High of a candle's BODY (max of open and close). Wicks are never used."""
+    return max(float(row[1]), float(row[4]))
+
+
+def body_low(row):
+    """Low of a candle's BODY (min of open and close). Wicks are never used."""
+    return min(float(row[1]), float(row[4]))
+
+
 def is_long(side):
     return side == "long"
 
