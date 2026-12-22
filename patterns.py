@@ -48,16 +48,21 @@ LARGE_BODY = 0.50
 HARAMI_SMALL = 0.50
 
 # ---------- chart thresholds ----------
-PIVOT_N = 3            # bars each side to confirm a double / head & shoulders swing point
-CHART_BARS = 120
-RECENT_PIVOT = 60      # double / H&S swing points must be within this many bars of the last candle
-TRIANGLE_BARS = 30     # window for triangle and wedge trend lines
-PAT_PCT = 0.03
-SHOULDER_PCT = 0.05
-MIN_SWING = 0.02
-FLAT_PCT = 0.01
-
-# ---------- location rule ----------
+# ---------- chart patterns (no support / resistance gate) ----------
+CHART_BARS = 120            # window the chart patterns are read from
+PIVOT_N = 3                 # bars each side to confirm a swing high / low (strict: no ties)
+RECENT_PIVOT = 60           # peaks / troughs must be within this many bars of the latest candle
+TRIANGLE_BARS = 60          # window for triangle and wedge trend lines
+PEAK_EQUAL_PCT = 0.006      # tops / bottoms within 0.6% of each other count as equal
+SHOULDER_PCT = 0.025        # the two shoulders (or the two outer troughs) within 2.5%
+HEAD_PCT = 0.015            # head at least 1.5% beyond the shoulders
+MIN_SWING = 0.02            # neckline at least 2% away from the peaks / troughs (filters noise)
+BREAKOUT_BUF = 0.001        # a close must clear the line by 0.1% to count as a break
+FLAT_SLOPE = 0.00015        # |slope per candle| / price below this counts as flat
+FLAG_PARALLEL = 0.0005      # flag channel: |upper slope - lower slope| / price per candle
+MIN_IMPULSE = 0.04          # flag pole: at least a 4% move before the flag
+FLAG_BARS = 14              # flag length in candles (before the latest candle)
+FLAG_PIVOT_N = 1           # swing bars each side inside the flag
 RANGE_BARS = 50
 
 # ---------- confirmed candlestick entries ----------
@@ -324,6 +329,8 @@ def candle_patterns(k):
 # =====================================================================
 
 def _pivots(vals, n, high):
+    """Swing highs (high=True) or lows: strictly above / below the n bars before, and not below /
+    above the n bars after. A flat top counts once (its first bar), not once per bar."""
     out = []
     for j in range(n, len(vals) - n):
         seg = vals[j - n:j + n + 1]
@@ -336,6 +343,7 @@ def _pivots(vals, n, high):
 
 
 def _fit(pts):
+    """Least-squares line through (x, y) points -> (slope, intercept)."""
     m = len(pts)
     sx = sum(x for x, _ in pts)
     sy = sum(y for _, y in pts)
@@ -348,16 +356,23 @@ def _fit(pts):
     return slope, (sy - slope * sx) / m
 
 
+def _equal(vals):
+    """True when all values are within PEAK_EQUAL_PCT of their average."""
+    mean = sum(vals) / len(vals)
+    return mean > 0 and (max(vals) - min(vals)) / mean <= PEAK_EQUAL_PCT
+
+
 def chart_patterns(k):
-    """Chart patterns in the last CHART_BARS candles. Each result:
-    pattern, side, status (forming / confirmed / breakout / breakdown), zone,
-    line (name of the level that matters: 'neckline', 'resistance line', ...),
-    level (that level's price on the latest candle), stop (key low for bullish,
-    key high for bearish), span (open time of the first pattern candle, open time of
-    the latest candle), lines (segments [t0, p0, t1, p1] to draw)."""
+    """Chart patterns in the last CHART_BARS candles. NO support / resistance gate: chart
+    patterns are judged on their own shape. Each result:
+      pattern, side (bullish / bearish / neutral), status (confirmed / forming / breakout /
+      breakdown), line (name of the level that matters), level (that level's price on the
+      latest candle), stop (key low for bullish, key high for bearish), span, lines (segments
+      [t0, p0, t1, p1] to draw).
+    A breakout / breakdown or confirmed status only means the close cleared the level; the entry
+    rule (entry_signal) still needs the retest and the confirmation candle."""
     if len(k) < 30:
         return []
-    sup, res = sr_zones(k)                  # zones use the full history passed in
     k = k[-CHART_BARS:]
     n = len(k)
     last = n - 1
@@ -367,107 +382,153 @@ def chart_patterns(k):
     close = C[-1]
     T = lambda idx: k[idx][0]
     out = []
+    up_buf, dn_buf = 1 + BREAKOUT_BUF, 1 - BREAKOUT_BUF
 
-    def add(name, side, status, key, line, level, stop, start_idx, lines):
-        z = _sr_label(key, sup, res)
-        if ZONE_GATE_ENABLED:
-            if side == "bullish" and z != "low":
-                return
-            if side == "bearish" and z != "high":
-                return
-        out.append({"pattern": name, "side": side, "status": status, "zone": z,
-                    "line": line, "level": level, "stop": stop,
-                    "span": (T(start_idx), T(last)), "lines": lines})
+    def add(name, side, status, line, level, stop, start_idx, lines):
+        out.append({"pattern": name, "side": side, "status": status, "line": line,
+                    "level": level, "stop": stop, "span": (T(start_idx), T(last)), "lines": lines})
 
     ph = [p for p in _pivots(H, PIVOT_N, True) if last - p[0] <= RECENT_PIVOT]
     pl = [p for p in _pivots(L, PIVOT_N, False) if last - p[0] <= RECENT_PIVOT]
 
-    # ---- double bottom / double top ----
+    # ---- double / triple top and bottom: equal peaks + neckline ----
     if len(pl) >= 2:
         (a, pa), (b, pb) = pl[-2], pl[-1]
-        if b - a >= 5 and abs(pa - pb) / ((pa + pb) / 2) <= PAT_PCT:
-            neck = max(H[a:b + 1])
+        peaks = [p for i, p in ph if a < i < b]
+        if b - a >= 5 and _equal([pa, pb]) and peaks:
+            neck = max(peaks)
             if (neck - max(pa, pb)) / max(pa, pb) >= MIN_SWING:
-                add("Double Bottom", "bullish", "confirmed" if close > neck else "forming",
-                    min(pa, pb), "neckline", neck, min(pa, pb), a,
-                    [[T(a), neck, T(last), neck]])
-    if len(ph) >= 2:
-        (a, pa), (b, pb) = ph[-2], ph[-1]
-        if b - a >= 5 and abs(pa - pb) / ((pa + pb) / 2) <= PAT_PCT:
-            neck = min(L[a:b + 1])
-            if (min(pa, pb) - neck) / min(pa, pb) >= MIN_SWING:
-                add("Double Top", "bearish", "confirmed" if close < neck else "forming",
-                    max(pa, pb), "neckline", neck, max(pa, pb), a,
-                    [[T(a), neck, T(last), neck]])
-
-    # ---- inverse head & shoulders / head & shoulders ----
+                add("Double Bottom", "bullish", "confirmed" if close > neck * up_buf else "forming",
+                    "neckline", neck, min(pa, pb), a, [[T(a), neck, T(last), neck]])
     if len(pl) >= 3:
         (a, pa), (b, pb), (c_, pc) = pl[-3:]
-        if pb < pa and pb < pc and abs(pa - pc) / ((pa + pc) / 2) <= SHOULDER_PCT \
-                and b - a >= 3 and c_ - b >= 3 and (min(pa, pc) - pb) / min(pa, pc) >= MIN_SWING:
-            neck = (max(H[a:b + 1]) + max(H[b:c_ + 1])) / 2
-            add("Inverse Head & Shoulders", "bullish", "confirmed" if close > neck else "forming",
-                pb, "neckline", neck, pb, a, [[T(a), neck, T(last), neck]])
+        peaks = [p for i, p in ph if a < i < c_]
+        if c_ - a >= 8 and _equal([pa, pb, pc]) and peaks:
+            neck = max(peaks)
+            if (neck - max(pa, pb, pc)) / max(pa, pb, pc) >= MIN_SWING:
+                add("Triple Bottom", "bullish", "confirmed" if close > neck * up_buf else "forming",
+                    "neckline", neck, min(pa, pb, pc), a, [[T(a), neck, T(last), neck]])
+    if len(ph) >= 2:
+        (a, pa), (b, pb) = ph[-2], ph[-1]
+        troughs = [p for i, p in pl if a < i < b]
+        if b - a >= 5 and _equal([pa, pb]) and troughs:
+            neck = min(troughs)
+            if (min(pa, pb) - neck) / min(pa, pb) >= MIN_SWING:
+                add("Double Top", "bearish", "confirmed" if close < neck * dn_buf else "forming",
+                    "neckline", neck, max(pa, pb), a, [[T(a), neck, T(last), neck]])
     if len(ph) >= 3:
         (a, pa), (b, pb), (c_, pc) = ph[-3:]
-        if pb > pa and pb > pc and abs(pa - pc) / ((pa + pc) / 2) <= SHOULDER_PCT \
-                and b - a >= 3 and c_ - b >= 3 and (pb - max(pa, pc)) / max(pa, pc) >= MIN_SWING:
-            neck = (min(L[a:b + 1]) + min(L[b:c_ + 1])) / 2
-            add("Head & Shoulders", "bearish", "confirmed" if close < neck else "forming",
-                pb, "neckline", neck, pb, a, [[T(a), neck, T(last), neck]])
+        troughs = [p for i, p in pl if a < i < c_]
+        if c_ - a >= 8 and _equal([pa, pb, pc]) and troughs:
+            neck = min(troughs)
+            if (min(pa, pb, pc) - neck) / min(pa, pb, pc) >= MIN_SWING:
+                add("Triple Top", "bearish", "confirmed" if close < neck * dn_buf else "forming",
+                    "neckline", neck, max(pa, pb, pc), a, [[T(a), neck, T(last), neck]])
 
-    # ---- triangles and wedges ----
-    s = max(0, n - TRIANGLE_BARS)
-    hp = [p for p in _pivots(H, 2, True) if p[0] >= s]
-    lp = [p for p in _pivots(L, 2, False) if p[0] >= s]
+    # ---- head & shoulders / inverse: sloped neckline through the two troughs (peaks) between ----
+    if len(ph) >= 3:
+        (a, pa), (b, pb), (c_, pc) = ph[-3:]
+        if pb > max(pa, pc) * (1 + HEAD_PCT) and abs(pa - pc) / ((pa + pc) / 2) <= SHOULDER_PCT:
+            pts = [p for p in pl if a < p[0] < c_][-2:]
+            if len(pts) == 2:
+                sl_, il_ = _fit(pts)
+                neck_now = sl_ * last + il_
+                seg = [T(pts[0][0]), sl_ * pts[0][0] + il_, T(last), neck_now]
+                add("Head & Shoulders", "bearish",
+                    "confirmed" if close < neck_now * dn_buf else "forming",
+                    "neckline", neck_now, pb, a, [seg])
+    if len(pl) >= 3:
+        (a, pa), (b, pb), (c_, pc) = pl[-3:]
+        if pb < min(pa, pc) * (1 - HEAD_PCT) and abs(pa - pc) / ((pa + pc) / 2) <= SHOULDER_PCT:
+            pts = [p for p in ph if a < p[0] < c_][-2:]
+            if len(pts) == 2:
+                sl_, il_ = _fit(pts)
+                neck_now = sl_ * last + il_
+                seg = [T(pts[0][0]), sl_ * pts[0][0] + il_, T(last), neck_now]
+                add("Inverse Head & Shoulders", "bullish",
+                    "confirmed" if close > neck_now * up_buf else "forming",
+                    "neckline", neck_now, pb, a, [seg])
+
+    # ---- triangles and wedges: trend lines through the last pivots in the window ----
+    s0 = max(0, n - TRIANGLE_BARS)
+    hp = [p for p in ph if p[0] >= s0][-5:]      # last five pivots: a steadier trend line than three
+    lp = [p for p in pl if p[0] >= s0][-5:]
     if len(hp) >= 2 and len(lp) >= 2:
         sh, ih = _fit(hp)
         sl, il = _fit(lp)
-        W = last - s
-        mean = sum(C[s:]) / (n - s)
-        th = sh * W / mean
-        tl = sl * W / mean
+        start = min(hp[0][0], lp[0][0])
+        mean = sum(C[start:]) / (n - start)
+        rh, rl = sh / mean, sl / mean                    # slopes per candle, relative to price
         up_line = lambda x: sh * x + ih
         lo_line = lambda x: sl * x + il
-        gap_start = up_line(s) - lo_line(s)
-        gap_end = up_line(last) - lo_line(last)
-        converging = gap_start > 0 and 0 < gap_end < 0.8 * gap_start
+        uy, ly = up_line(last), lo_line(last)
+        gap_start = up_line(start) - lo_line(start)
+        gap_now = uy - ly
+        converging = gap_start > 0 and 0 < gap_now < 0.8 * gap_start
+        upper_seg = [T(start), up_line(start), T(last), uy]
+        lower_seg = [T(start), lo_line(start), T(last), ly]
         low_key = min(p for _, p in lp)
         high_key = max(p for _, p in hp)
-        centre = sum(p for _, p in hp + lp) / len(hp + lp)
-        upper_seg = [T(s), up_line(s), T(last), up_line(last)]
-        lower_seg = [T(s), lo_line(s), T(last), lo_line(last)]
-        uy, ly = up_line(last), lo_line(last)
+        flat_h = abs(rh) <= FLAT_SLOPE
+        flat_l = abs(rl) <= FLAT_SLOPE
         if converging:
-            flat_h = abs(th) < FLAT_PCT
-            flat_l = abs(tl) < FLAT_PCT
-            if flat_h and tl > FLAT_PCT:
-                add("Ascending Triangle", "bullish", "breakout" if close > uy else "forming",
-                    centre, "resistance line", uy, low_key, s, [upper_seg, lower_seg])
-            elif flat_l and th < -FLAT_PCT:
-                add("Descending Triangle", "bearish", "breakdown" if close < ly else "forming",
-                    centre, "support line", ly, high_key, s, [upper_seg, lower_seg])
-            elif th < -FLAT_PCT and tl > FLAT_PCT:
-                # symmetrical: trades in whichever direction it breaks, with the same rule
-                # as other patterns (upward break = bullish, needs the low range;
-                # downward break = bearish, needs the high range)
-                if close > uy:
-                    add("Symmetrical Triangle", "bullish", "breakout", centre,
-                        "upper trend line", uy, low_key, s, [upper_seg, lower_seg])
-                elif close < ly:
-                    add("Symmetrical Triangle", "bearish", "breakdown", centre,
-                        "lower trend line", ly, high_key, s, [upper_seg, lower_seg])
+            if flat_h and rl > FLAT_SLOPE:
+                add("Ascending Triangle", "bullish",
+                    "breakout" if close > uy * up_buf else "forming",
+                    "resistance line", uy, low_key, start, [upper_seg, lower_seg])
+            elif flat_l and rh < -FLAT_SLOPE:
+                add("Descending Triangle", "bearish",
+                    "breakdown" if close < ly * dn_buf else "forming",
+                    "support line", ly, high_key, start, [upper_seg, lower_seg])
+            elif rh < -FLAT_SLOPE and rl > FLAT_SLOPE:
+                if close > uy * up_buf:
+                    add("Symmetrical Triangle", "bullish", "breakout", "upper trend line",
+                        uy, low_key, start, [upper_seg, lower_seg])
+                elif close < ly * dn_buf:
+                    add("Symmetrical Triangle", "bearish", "breakdown", "lower trend line",
+                        ly, high_key, start, [upper_seg, lower_seg])
                 else:
-                    out.append({"pattern": "Symmetrical Triangle", "side": "neutral", "status": "forming",
-                                "zone": _sr_label(centre, sup, res), "line": "upper trend line",
-                                "level": uy, "stop": low_key, "span": (T(s), T(last)),
-                                "lines": [upper_seg, lower_seg]})
-            elif th > FLAT_PCT and tl > FLAT_PCT and sl > sh:
-                add("Rising Wedge", "bearish", "breakdown" if close < ly else "forming",
-                    centre, "lower trend line", ly, high_key, s, [upper_seg, lower_seg])
-            elif th < -FLAT_PCT and tl < -FLAT_PCT and sl > sh:
-                add("Falling Wedge", "bullish", "breakout" if close > uy else "forming",
-                    centre, "upper trend line", uy, low_key, s, [upper_seg, lower_seg])
+                    add("Symmetrical Triangle", "neutral", "forming", "upper trend line",
+                        uy, low_key, start, [upper_seg, lower_seg])
+            elif rh < -FLAT_SLOPE and rl < -FLAT_SLOPE and rh < rl:
+                add("Falling Wedge", "bullish",
+                    "breakout" if close > uy * up_buf else "forming",
+                    "upper trend line", uy, low_key, start, [upper_seg, lower_seg])
+            elif rh > FLAT_SLOPE and rl > FLAT_SLOPE and rl > rh:
+                add("Rising Wedge", "bearish",
+                    "breakdown" if close < ly * dn_buf else "forming",
+                    "lower trend line", ly, high_key, start, [upper_seg, lower_seg])
+
+    # ---- bull / bear flag: strong pole, then a short channel against it ----
+    if n >= 35:
+        pole_s, pole_e = n - 35, n - 15
+        move = C[pole_e - 1] / C[pole_s] - 1
+        f_s, f_e = n - 1 - FLAG_BARS, n - 1          # flag candles, the latest candle excluded
+        # flag swings use 1 bar each side: a 14-candle channel is too short for 2-bar swings
+        fh_idx = [(i + f_s, p) for i, p in _pivots(H[f_s:f_e], FLAG_PIVOT_N, True)]
+        fl_idx = [(i + f_s, p) for i, p in _pivots(L[f_s:f_e], FLAG_PIVOT_N, False)]
+        if len(fh_idx) >= 2 and len(fl_idx) >= 2:
+            fh_s, fh_i = _fit(fh_idx[-3:])
+            fl_s, fl_i = _fit(fl_idx[-3:])
+            f_mean = sum(C[f_s:f_e]) / (f_e - f_s)
+            rfh, rfl = fh_s / f_mean, fl_s / f_mean
+            parallel = abs(rfh - rfl) <= FLAG_PARALLEL
+            top_line = lambda x: fh_s * x + fh_i
+            bot_line = lambda x: fl_s * x + fl_i
+            flag_seg_top = [T(f_s), top_line(f_s), T(last), top_line(last)]
+            flag_seg_bot = [T(f_s), bot_line(f_s), T(last), bot_line(last)]
+            if move >= MIN_IMPULSE and rfh < -FLAT_SLOPE and rfl < -FLAT_SLOPE and parallel:
+                boundary = top_line(last)
+                add("Bullish Flag", "bullish",
+                    "breakout" if close > boundary * up_buf else "forming",
+                    "flag resistance", boundary, min(L[f_s:f_e]), f_s,
+                    [flag_seg_top, flag_seg_bot])
+            if move <= -MIN_IMPULSE and rfh > FLAT_SLOPE and rfl > FLAT_SLOPE and parallel:
+                boundary = bot_line(last)
+                add("Bearish Flag", "bearish",
+                    "breakdown" if close < boundary * dn_buf else "forming",
+                    "flag support", boundary, max(H[f_s:f_e]), f_s,
+                    [flag_seg_top, flag_seg_bot])
     return out
 
 
@@ -490,8 +551,6 @@ def entry_signal(k, side, candle_on=True, chart_on=True):
 
     if chart_on:
         for p in chart_patterns(k):
-            if p["zone"] == "mid":
-                continue                                  # location rule not met
             ok_status = (p["status"] in ("confirmed", "breakout")) if want == "bullish" \
                 else (p["status"] in ("confirmed", "breakdown"))
             if p["side"] != want or not ok_status:

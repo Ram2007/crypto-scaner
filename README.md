@@ -64,14 +64,14 @@ Set in `filters.json`, group `"pattern"` (also the dashboard's Settings panel an
   3. No candle after the breakout closes through the level by more than 0.3%. If one does, the setup is cancelled.
   4. The latest candle is the confirmation: a bullish body closing above the level (long), or a bearish body closing below it (short).
   Entry is at that confirmation close. Forming patterns never trade.
-  Long: Double Bottom, Inverse Head & Shoulders, Ascending Triangle, Falling Wedge, Symmetrical Triangle (upward break).
-  Short: Double Top, Head & Shoulders, Descending Triangle, Rising Wedge, Symmetrical Triangle (downward break).
-  Bullish chart patterns need their key low at a support zone; bearish ones their key high at a resistance zone.
+  Long: Double Bottom, Triple Bottom, Inverse Head & Shoulders, Ascending Triangle, Falling Wedge, Symmetrical Triangle (upward break), Bullish Flag.
+  Short: Double Top, Triple Top, Head & Shoulders, Descending Triangle, Rising Wedge, Symmetrical Triangle (downward break), Bearish Flag.
+  **Chart patterns need no support / resistance range.** They are judged on their own shape, wherever they form. Only candlestick patterns use the zone rule above.
 * Entry price = latest closed 15m close (market order in live mode).
 
 ### Stop loss
 * **Candlestick patterns:** long stop = lowest low of the pattern's candles (1 to 3 candles); short stop = highest high of those candles.
-* **Chart patterns:** long stop = the key low (lowest trough for double bottom / inverse head & shoulders; lowest swing low used by the trend lines for triangles and wedges); short stop = the matching key high.
+* **Chart patterns:** long stop = the key low (lowest trough for double / triple bottom and inverse head & shoulders; lowest swing low used by the trend lines for triangles and wedges; lowest flag low for bull flags); short stop = the matching key high.
 * **The 5% limit still applies** (`MAX_STOP_PCT`): if the stop is more than 5% from entry the signal is skipped. The stop is never placed wider.
 
 ### Exit

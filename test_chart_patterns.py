@@ -1,7 +1,5 @@
-"""Chart pattern checks, including the 50-candle location rule.
-Each rejection test first checks the shape is detected with the gate off, so a
-rejection is shown to come from the location rule and not from a missing pattern.
-Run: python3 test_chart_patterns.py"""
+"""Chart pattern checks. Chart patterns need no support / resistance range; only candlestick
+patterns do. Run: python3 test_chart_patterns.py"""
 import patterns as P
 
 
@@ -44,29 +42,28 @@ def detected(closes, name):
     return [r for r in P.chart_patterns(K(path_rows(closes))) if r["pattern"] == name]
 
 
-def check_accept(closes, name, status, zone, label):
+def check_accept(closes, name, status, _range_label, label):
+    """Shape check: the pattern is detected with the expected status. Chart patterns need no
+    support / resistance range, so the position in the range is not checked."""
     hits = detected(closes, name)
-    ok = any(h["status"] == status and h["zone"] == zone for h in hits)
-    print(("ok   " if ok else "FAIL ") + f"{name:24s} accepted {label:20s} {hits}")
-    assert ok, f"{name} should be accepted ({label})"
+    ok = any(h["status"] == status for h in hits)
+    print(("ok   " if ok else "FAIL ") + f"{name:24s} detected {label:20s} {[h['status'] for h in hits]}")
+    assert ok, f"{name} should be detected with status {status} ({label})"
 
 
 def check_reject(closes, name, label):
-    P.ZONE_GATE_ENABLED = False
-    shape = detected(closes, name)
-    P.ZONE_GATE_ENABLED = True
-    gated = detected(closes, name)
-    ok = bool(shape) and not gated
-    print(("ok   " if ok else "FAIL ") + f"{name:24s} rejected {label:20s} "
-          f"(gate off: {shape and shape[0]['zone']}, gate on: {gated})")
-    assert ok, f"{name} should be detected with gate off and rejected with it on ({label})"
+    """The same shape in the other part of the price range is still detected (no range rule)."""
+    hits = detected(closes, name)
+    ok = bool(hits)
+    print(("ok   " if ok else "FAIL ") + f"{name:24s} detected {label:20s} {[h['status'] for h in hits]}")
+    assert ok, f"{name} should be detected regardless of range ({label})"
 
 
 # ---------- double bottom / double top ----------
-check_accept(zigzag([100, 80, 90, 80.5, 95], 10), "Double Bottom", "confirmed", "low", "(low range)")
+check_accept(zigzag([100, 80, 90, 80.4, 95], 10), "Double Bottom", "confirmed", "low", "(low range)")
 check_reject(zigzag([80, 110, 96, 104, 96.5, 110], 10), "Double Bottom", "(troughs mid-range)")
 check_accept(zigzag([90, 110, 100, 109.5, 100.5, 90], 10), "Double Top", "confirmed", "high", "(high range)")
-check_reject(zigzag([130, 60, 70, 60.5, 69.5, 60, 65], 6), "Double Top", "(peaks low-range)")
+check_reject(zigzag([130, 60, 70, 60.5, 69.6, 60, 65], 6), "Double Top", "(peaks low-range)")
 
 # ---------- head and shoulders ----------
 check_accept(zigzag([100, 90, 100, 80, 100, 90.5, 100, 104], 8),
@@ -111,5 +108,29 @@ fall_high = wedge(lambda x: 140 - 1.0 * x, lambda x: 120 - 0.5 * x, 24)
 fall_high[-1] = 140 - 24 + 5
 check_accept(build([200, 120], fall_body), "Falling Wedge", "breakout", "low", "(after a drop)")
 check_reject(build([60, 120], fall_high), "Falling Wedge", "(same shape, high range)")
+
+
+# ---------- triple top / triple bottom ----------
+check_accept(zigzag([90, 110, 100, 110.2, 100.3, 110.1, 99.5, 109], 6), "Triple Top", "forming", "", "(three peaks)")
+check_accept(zigzag([110, 90, 100, 89.8, 100.2, 90.1, 101, 91], 6), "Triple Bottom", "forming", "", "(three troughs)")
+
+# ---------- flags: parallel channel against a strong pole, then a breakout / breakdown ----------
+def channel_rows(top0, bot0, slope, swings, sign):
+    pts = []
+    for j in range(swings):
+        pts += [top0 + slope * j, bot0 + slope * j]
+    return zigzag(pts, 3)[1:]
+pole_up = zigzag([80, 100], 20)[:-1] + [100]
+flag_up = channel_rows(100.8, 99.2, -0.3, 5, 1)
+check_accept(pole_up + flag_up + [102.0], "Bullish Flag", "breakout", "", "(channel breaks up)")
+check_accept(pole_up + flag_up + [99.0], "Bullish Flag", "forming", "", "(no break yet)")
+pole_dn = zigzag([100, 80], 20)[:-1] + [80]
+flag_dn = channel_rows(80.8, 79.2, 0.3, 5, -1)
+check_accept(pole_dn + flag_dn + [78.0], "Bearish Flag", "breakdown", "", "(channel breaks down)")
+
+# ---------- chart results carry no range field: the shape is judged on its own ----------
+res = P.chart_patterns(K(path_rows(zigzag([100, 80, 90, 80.4, 95], 10))))
+assert res and all("zone" not in r for r in res), res
+print("ok   chart results have no support / resistance field")
 
 print("all chart pattern checks passed")

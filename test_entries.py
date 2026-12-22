@@ -36,7 +36,7 @@ def zigzag(points, steps):
 # ---------- chart entries: breakout -> retest -> confirmation close ----------
 # Double bottom, neckline ~90.1. Breakout candle closes 91 (index 41), retest candle closes 90.2
 # and touches the neckline (index 42), confirmation candle closes 92 bullish (index 43, latest).
-w = zigzag([100, 80, 90, 80.5, 89], 10)            # 41 closes, ends at 89
+w = zigzag([100, 80, 90, 80.4, 89], 10)            # 41 closes, ends at 89 (troughs within 0.6%)
 base = w + [91.0, 90.2, 92.0]
 VOL_OK = {41: 200.0}                                 # breakout candle at 2x volume
 
