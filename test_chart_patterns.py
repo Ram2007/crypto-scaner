@@ -8,12 +8,8 @@ def K(rows):
 
 
 def path_rows(closes):
-    rows, prev = [], closes[0]
-    for c in closes:
-        o = prev
-        rows.append((o, max(o, c) + 0.1, min(o, c) - 0.1, c))
-        prev = c
-    return rows
+    # each close is a sample point: small candle body (open 0.05 below close), wicks +-0.1
+    return [(c - 0.05, c + 0.1, c - 0.1, c) for c in closes]
 
 
 def zigzag(points, steps):
@@ -28,6 +24,13 @@ def build(prefix_pts, body):
     """Prefix sets the 50-candle range; body is the formation. body[0] == prefix end."""
     pre = zigzag(prefix_pts, 20)
     return pre[:-1] + body
+
+
+def tri_zigzag(top, bot, pivots, first_top=True, steps=8):
+    """Pivots alternate top / bottom; top(j) and bot(j) give the pivot values, so the pivots sit
+    exactly on the two trend lines (no noise for the least-squares fit)."""
+    pts = [top(j) if (j % 2 == 0) == first_top else bot(j) for j in range(pivots)]
+    return zigzag(pts, steps)
 
 
 def wedge(upper, lower, n_bars, step=4):
@@ -79,14 +82,14 @@ check_reject(build([60, 130], asc_high), "Ascending Triangle", "(same shape, hig
 
 # ---------- descending triangle (bearish: centre must be high) ----------
 # flat floor at ~120, falling highs 150 -> 128, breakdown below the floor
-desc_body = zigzag([150, 120, 140, 120.5, 134, 120, 128, 117], 3)
+desc_body = tri_zigzag(lambda j: 150 - 4 * j, lambda j: 120, 8) + [117]
 # same shape shifted down 80 (so it starts at the prefix end, 70), after a drop from 200
 desc_low = [v - 80 for v in desc_body]
 check_accept(build([60, 150], desc_body), "Descending Triangle", "breakdown", "high", "(after a rally)")
 check_reject(build([200, 70], desc_low), "Descending Triangle", "(same shape, low range)")
 
 # ---------- symmetrical triangle: direction of the break decides the rule ----------
-sym_up = zigzag([100, 110, 101, 109, 102, 108, 103, 107, 104, 108, 106, 112], 3)   # breaks up
+sym_up = tri_zigzag(lambda j: 120 - 1.5 * j, lambda j: 100 + 1.0 * j, 7, first_top=False) + [118]   # breaks up
 sym_down = [210 - v for v in sym_up]                                       # exact mirror, breaks down
 check_accept(build([130, 100], sym_up), "Symmetrical Triangle", "breakout", "low", "(up, after a drop)")
 check_reject(build([60, 100], sym_up), "Symmetrical Triangle", "(up, but high range)")
@@ -132,5 +135,45 @@ check_accept(pole_dn + flag_dn + [78.0], "Bearish Flag", "breakdown", "", "(chan
 res = P.chart_patterns(K(path_rows(zigzag([100, 80, 90, 80.4, 95], 10))))
 assert res and all("zone" not in r for r in res), res
 print("ok   chart results have no support / resistance field")
+
+# ---------- candle rule: candles between the lines (body), breakout candle excluded ----------
+def line_at(seg, x):
+    x0, y0, x1, y1 = seg
+    return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+
+
+def desc_hits(rows):
+    return [r for r in P.chart_patterns(K(rows)) if r["pattern"] == "Descending Triangle"]
+
+
+clean_rows = path_rows(build([60, 150], desc_body))
+clean = desc_hits(clean_rows)
+assert clean and clean[0]["status"] == "breakdown", clean
+upper_seg, lower_seg = clean[0]["lines"]
+print("ok   Descending Triangle clean triangle detected (breakdown)")
+
+m = len(clean_rows) - 16                 # an interior candle, well before the breakdown candle
+
+rows = list(clean_rows)                  # one candle pokes above the upper line (body 2-2.5% above)
+u = line_at(upper_seg, m)
+rows[m] = (u * 1.02, u * 1.03, u * 1.015, u * 1.025)
+hits = desc_hits(rows)
+ok = not hits
+print(("ok   " if ok else "FAIL ") + "Descending Triangle candle above upper line rejected")
+assert ok, hits
+
+rows = list(clean_rows)                  # one candle closes below the flat support before the breakdown
+rows[m] = (117.6, 117.8, 117.4, 117.7)
+hits = desc_hits(rows)
+ok = not hits
+print(("ok   " if ok else "FAIL ") + "Descending Triangle candle below flat support rejected")
+assert ok, hits
+
+rows = list(clean_rows)                  # wick-only poke: body stays inside the upper line -> accepted
+rows[m] = (u * 0.98, u * 1.03, u * 0.97, u * 0.985)
+hits = desc_hits(rows)
+ok = bool(hits) and hits[0]["status"] == "breakdown"
+print(("ok   " if ok else "FAIL ") + "Descending Triangle wick above upper line still accepted")
+assert ok, hits
 
 print("all chart pattern checks passed")

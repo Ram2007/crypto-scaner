@@ -14,6 +14,7 @@ import market_data as md
 import tg_msgs
 import patterns as pat
 import trail
+import pivot_breakout as pb   # pivot / ATR breakout levels
 import chart
 
 botlog.setup()
@@ -43,12 +44,10 @@ VOL_MIN_PCT_BTC = 0.1
 VOL_MAX_PCT_BTC = 5.0
 
 # ---------- 15m entry ----------
-LOOKBACK_15M = 50          # breakdown low = lowest low of the 50 candles BEFORE the breakdown candle (latest 3 included)
-BODY_OUT_MIN = 0.5         # at least 50% of the breakdown candle body must be below the breakdown level
+# 15m breakout levels: pivot / ATR method in pivot_breakout.py (no 50%-of-body rule)
 WICK_MAX = 0.25            # no longer used: candle wicks are not checked
 VOL_LOOKBACK = 20          # average volume of the previous 20 candles
 VOL_MULT = 1.5             # breakdown candle volume must be above 1.5x that average
-HIGH_RECENT_CANDLES = int(os.environ.get("HIGH_RECENT_CANDLES", "0"))   # skip if the low that makes the level was set in the last N candles (0 = off)
 CONFIRM_BREAKOUT = int(os.environ.get("CONFIRM_BREAKOUT", "1"))   # 1 = a 15m breakout trades only after the next 15m candle trades beyond the breakout candle (0 = off)
 CONFIRM_WINDOW = 900000   # one 15m candle, in ms
 PATTERN_CANDLE = int(os.environ.get("PATTERN_CANDLE", "0"))   # 1 = enter on candlestick patterns, no 1h check (0 = off)
@@ -272,38 +271,32 @@ def obv_series(k5):
 # =====================================================================
 
 def entry_signal(k15):
-    """15m breakdown on the latest closed candle (i). All must hold:
-      - close below the lowest low of the 50 candles before it (the latest 3 are NOT skipped)
-      - at least 50% of the candle body is below the breakdown level
-      - volume above 1.5x the average volume of the 20 candles before it
-    Returns (candle_time, breakdown_level, entry_close, stop=breakdown candle HIGH), None when there is
+    """15m breakdown on the latest closed candle (i), using the pivot / ATR levels (pivot_breakout.py):
+      - the candle CLOSES below a support level by more than that level's ATR thickness
+        (the candle body does NOT need to be outside the zone: no 50% body rule)
+      - volume above VOL_MULT x the average volume of the 20 candles before it
+      - the close is at most MAX_EXTENSION_PCT below the level
+    Returns (candle_time, breakdown_level, entry_close, stop=breakdown candle body HIGH), None when there is
     no breakdown, or a reason string when a breakdown is rejected:
-      "candle"   - candle body or volume is not good enough
+      "candle"   - candle is not red, or volume is not good enough
       "extended" - the close is more than MAX_EXTENSION_PCT below the level
-      "recent"   - the breakdown level (lowest low) was set in the last HIGH_RECENT_CANDLES candles
     """
-    i = len(k15) - 1
-    if i < LOOKBACK_15M:
+    lvl = pb.breakout(k15, "short")
+    if lvl is None:
         return None
-    lvl = min(trail.body_low(c) for c in k15[i - LOOKBACK_15M:i])
+    i = len(k15) - 1
     o, c, v = float(k15[i][1]), float(k15[i][4]), float(k15[i][5])
     h, l = trail.body_high(k15[i]), trail.body_low(k15[i])     # bodies only, no wicks
-    if c >= lvl:
-        return None
-    if HIGH_RECENT_CANDLES and min(trail.body_low(x) for x in k15[i - HIGH_RECENT_CANDLES:i]) <= lvl:
-        return "recent"                                       # the level low was made in the last N candles
     body = o - c
     rng = h - l
     if body <= 0 or rng <= 0:
-        return "candle"
-    if (min(o, lvl) - c) / body < BODY_OUT_MIN:          # part of the body below the level
         return "candle"
     vols = [float(x[5]) for x in k15[i - VOL_LOOKBACK:i]]
     if v <= VOL_MULT * sum(vols) / len(vols):            # volume
         return "candle"
     if (lvl / c - 1) * 100 > MAX_EXTENSION_PCT:          # too far below the level
         return "extended"
-    return k15[i][0], lvl, c, h                          # initial stop = breakdown candle HIGH (wick)
+    return k15[i][0], lvl, c, h                          # initial stop = breakdown candle body high
 
 
 def closed_candle(row, interval_ms=900000):
@@ -328,6 +321,8 @@ def market_structure_ok(k1h):
     """1h market structure only (no need to break the swing levels): bearish = the last two
     confirmed swing highs are falling (lower high) AND the last two swing lows are falling
     (lower low)."""
+    if not SWING_COUNT or not SWING_N:       # 0 = 1h market structure check OFF
+        return True
     sh = _swing_points([float(c[2]) for c in k1h], True)
     sl = _swing_points([float(c[3]) for c in k1h], False)
     if len(sh) < SWING_COUNT or len(sl) < SWING_COUNT:
@@ -432,7 +427,7 @@ def finish(sym, t, msg, px):
     chart.announce(text, ("closed", sym, "short", t["entry"], px))
     history.append({"sym": sym, "msg": "SHORT " + msg, "entry": t["entry"],
                     "exit": px, "pct": round(pct, 3), "pnl": round(pnl, 3),
-                    "opened": t.get("opened"), "closed": int(time.time() * 1000)})
+                    "opened": t.get("opened"), "closed": int(time.time() * 1000), "type": t.get("entry_type"), "pattern": t.get("pattern"), "pattern_kind": t.get("pattern_kind")})
     touch()
 
 
@@ -449,7 +444,7 @@ def finish_real(sym, t, msg, notify=True):
         chart.announce(text, ("closed", sym, "short", t["entry"], px))
     history.append({"sym": sym, "msg": msg, "entry": t["entry"], "exit": px,
                     "pct": round(pct, 3), "pnl": round(pnl, 3),
-                    "opened": t.get("opened"), "closed": int(time.time() * 1000)})
+                    "opened": t.get("opened"), "closed": int(time.time() * 1000), "type": t.get("entry_type"), "pattern": t.get("pattern"), "pattern_kind": t.get("pattern_kind")})
     touch()
 
 
@@ -483,7 +478,7 @@ def finish_event(sym, t, ev):
     msg = ev["msg"]
     history.append({"sym": sym, "msg": ("SHORT " + msg) if SIDE == "short" else msg,
                     "entry": ev["entry"], "exit": ev["exit"], "pct": ev["pct"],
-                    "pnl": ev["pnl"], "opened": t.get("opened"), "closed": ev["closed"]})
+                    "pnl": ev["pnl"], "opened": t.get("opened"), "closed": ev["closed"], "type": t.get("entry_type"), "pattern": t.get("pattern"), "pattern_kind": t.get("pattern_kind")})
     touch()
 
 
@@ -759,7 +754,7 @@ def scan():
         if time.time() > DEADLINE:
             return "late"
         try:
-            k15 = closed_klines(sym, "15m", 120)           # Step 1: 15m breakout
+            k15 = closed_klines(sym, "15m", pb.CANDLES)           # Step 1: 15m breakout
             if CONFIRM_BREAKOUT and sym in pending:        # waiting for the confirmation candle
                 res = confirm_pending(sym, k15)
                 return res
@@ -902,7 +897,10 @@ def scan():
             if note.startswith("\nORDER NOT PLACED"):
                 reason = note.strip().split("\n", 1)[1] if "\n" in note.strip() else ""
                 reason = reason.replace("combined max open positions reached", "max open")
-                telegram(f"⚠️🟠 {sym}\nSHORT · {src_label}\nORDER NOT PLACED\n{reason}")
+                if reason.startswith("max open"):     # at the limit: log only, no Telegram message
+                    print(f"{sym} not placed: {reason}", flush=True)
+                else:
+                    telegram(f"⚠️🟠 {sym}\nSHORT · {src_label}\nORDER NOT PLACED\n{reason}")
             else:
                 pin = swings if isinstance(swings, dict) and swings.get("kind") else None   # pattern entries only
                 chart.announce(tg_msgs.entry("Gainers", sym, "short", close, stop, env=fx.ENV if LIVE else "", pattern=pin),

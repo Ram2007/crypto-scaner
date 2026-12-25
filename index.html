@@ -447,6 +447,11 @@ async function loadState(){
     Object.values(MG.closed).some(c=>c.sym===t.sym&&c.side===t.side&&((c.opened&&c.opened===t.opened)||(c.closed||0)>=(t.opened||0))));
   act=act.filter(t=>!closedByManager(t));
   // closes only the stop manager recorded (the scanner had lost/never had the trade): add them
+  // scanner history is written without the entry type: take it from the stop manager's record of the same trade
+  if(MG&&MG.closed)Object.values(MG.closed).forEach(c=>{
+    const hh=his.find(x=>x.sym===c.sym&&(x.opened===c.opened||(x.side===c.side&&Math.abs((x.closed||0)-c.closed)<6e5)));
+    if(hh&&!hh.type&&c.type){hh.type=c.type;hh.pattern=c.pattern;hh.pattern_kind=c.pattern_kind;}
+  });
   if(MG&&MG.closed)Object.values(MG.closed).forEach(c=>{
     if(his.some(h=>h.sym===c.sym&&(h.opened===c.opened||(h.side===c.side&&Math.abs((h.closed||0)-c.closed)<6e5))))return;
     his.push({sym:c.sym,msg:c.msg,entry:c.entry,exit:c.exit,pct:c.pct,pnl:c.pnl,opened:c.opened,closed:c.closed,side:c.side,strat:'momentum',type:c.type,pattern:c.pattern,pattern_kind:c.pattern_kind});});

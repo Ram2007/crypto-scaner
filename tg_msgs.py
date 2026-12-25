@@ -30,8 +30,9 @@ def entry(label, sym, side, entry_px, sl_px, env="", pattern=None):
             f"🛑 SL {_p(sl_px)}")
     if pattern:
         word = "Breakout" if pattern.get("kind") == "chart" else "Trigger"
-        text += (f"\n📐 Pattern: {pattern['name']}"
-                 f"\n⚡ {word}: {pattern['how']}")
+        text += f"\n📐 Pattern: {pattern['name']}"
+        if pattern.get("how"):
+            text += f"\n⚡ {word}: {pattern['how']}"
     return text
 
 

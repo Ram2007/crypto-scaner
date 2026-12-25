@@ -3,7 +3,7 @@
 announce(text, spec)
     spec None            -> plain text message
     ("entry", sym, side, entry, stop, level)   -> entry chart + text
-    ("closed", sym, side, entry, exit_px[, opened_ms])  -> close chart + text (entry and exit candle white)
+    ("closed", sym, side, entry, exit_px[, opened_ms])  -> close chart + text (every trade candle from entry to exit white)
 If the chart cannot be drawn or sent, the text is sent on its own, so a message is never
 lost. Duplicate text is skipped (tg_dedupe), so a repeated event is not sent twice.
 Charts use finished 15m candles only (the same ones the signal used).
@@ -45,7 +45,7 @@ def _send_text(text):
         print("Telegram error:", e, flush=True)
 
 
-def _render(title, rows, lines, highlight=None, forming=None, overlay=None):
+def _render(title, rows, lines, highlight=None, overlay=None):
     import matplotlib
     matplotlib.use("Agg")                      # no display needed on the runner
     import matplotlib.pyplot as plt
@@ -63,15 +63,8 @@ def _render(title, rows, lines, highlight=None, forming=None, overlay=None):
     for i, c in enumerate(rows):
         o, h, l, cl = float(c[1]), float(c[2]), float(c[3]), float(c[4])
         if i in hl:
-            # breakout / entry / exit candle: white body with a white outline
+            # breakout / entry / exit / trade candle: white body with a white outline
             col, edge, wick = COLORS["breakout"], "#ffffff", "#ffffff"
-        elif i == forming:
-            # still forming: hollow with a dashed outline
-            fc = COLORS["up"] if cl >= o else COLORS["down"]
-            ax.vlines(i, l, h, color=fc, linewidth=1)
-            ax.add_patch(plt.Rectangle((i - 0.35, min(o, cl)), 0.7, max(abs(cl - o), 1e-12),
-                                       facecolor=bg, edgecolor=fc, linewidth=1, linestyle="--"))
-            continue
         else:
             col = COLORS["up"] if cl >= o else COLORS["down"]
             edge, wick = col, col
@@ -96,9 +89,9 @@ def _render(title, rows, lines, highlight=None, forming=None, overlay=None):
     ax.yaxis.set_label_position("right")
     ax.yaxis.set_major_locator(MaxNLocator(nbins=14))
     ax.tick_params(axis="y", colors=COLORS["text"], labelsize=8)
-    ax.grid(True, axis="y", color=COLORS["grid"], linewidth=0.8)
+    ax.grid(False)                             # plain black background: no grid lines
     for spine in ax.spines.values():
-        spine.set_color("#444444")
+        spine.set_visible(False)               # and no frame lines
 
     ax.set_title(title, color=COLORS["text"], fontsize=11)
     ax.set_xlim(-1, len(rows))
@@ -177,25 +170,23 @@ def _build(spec):
         return None
     closed = [i for i, c in enumerate(rows) if c[6] < now]        # close time already passed
     last_closed = closed[-1] if closed else None
-    forming = next((i for i, c in enumerate(rows) if c[6] >= now), None)
-    if forming is not None:
-        title = title + "  (last candle still forming)"
     try:
         if kind == "entry":
             highlight = last_closed                 # the breakout / signal candle, white
         else:
-            # closed chart: the entry candle (last finished candle before the trade opened)
-            # and the exit candle (the candle the trade closed in), both white
+            # closed chart: every candle of the trade, from the entry candle (last finished candle
+            # before the trade opened) to the exit candle (the one the trade closed in), all white
             entry_i = None
             if opened:
                 before = [i for i, cd in enumerate(rows) if cd[6] < opened]
                 entry_i = before[-1] if before else None
             exit_i = next((i for i, cd in enumerate(rows) if cd[0] <= now <= cd[6]), len(rows) - 1)
-            highlight = {x for x in (entry_i, exit_i) if x is not None}
+            first_i = entry_i if entry_i is not None else 0
+            highlight = set(range(first_i, exit_i + 1))
         overlay = None
         if pinfo:
             overlay = _overlay(rows, pinfo)
-        return _render(title, rows, lines, highlight=highlight, forming=forming, overlay=overlay)
+        return _render(title, rows, lines, highlight=highlight, overlay=overlay)
     except ImportError:
         print("chart: matplotlib is not installed (pip install matplotlib)", flush=True)
     except Exception as e:                     # noqa: BLE001

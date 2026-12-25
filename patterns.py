@@ -58,6 +58,9 @@ SHOULDER_PCT = 0.025        # the two shoulders (or the two outer troughs) withi
 HEAD_PCT = 0.015            # head at least 1.5% beyond the shoulders
 MIN_SWING = 0.02            # neckline at least 2% away from the peaks / troughs (filters noise)
 BREAKOUT_BUF = 0.001        # a close must clear the line by 0.1% to count as a break
+CHART_LINE_TOL = 0.005      # triangles / wedges / flags: a candle may sit this far (0.5%) past a line
+CHART_WICK_CHECK = False    # False = judge the candle BODY against the lines (wicks may poke through);
+                            # True = judge the full high / low instead
 FLAT_SLOPE = 0.00015        # |slope per candle| / price below this counts as flat
 FLAG_PARALLEL = 0.0005      # flag channel: |upper slope - lower slope| / price per candle
 MIN_IMPULSE = 0.04          # flag pole: at least a 4% move before the flag
@@ -383,8 +386,29 @@ def chart_patterns(k):
     T = lambda idx: k[idx][0]
     out = []
     up_buf, dn_buf = 1 + BREAKOUT_BUF, 1 - BREAKOUT_BUF
+    O = [float(r[1]) for r in k]
+    if CHART_WICK_CHECK:
+        HI, LO = H, L
+    else:
+        HI = [max(o, c) for o, c in zip(O, C)]      # candle body top
+        LO = [min(o, c) for o, c in zip(O, C)]      # candle body bottom
 
-    def add(name, side, status, line, level, stop, start_idx, lines):
+    def inside_lines(up, lo, a, b):
+        """True when no candle in window [a, b) sits above the upper line or below the lower line
+        (by more than CHART_LINE_TOL of the line's price)."""
+        for x in range(a, b):
+            if HI[x] > up(x) * (1 + CHART_LINE_TOL) or LO[x] < lo(x) * (1 - CHART_LINE_TOL):
+                return False
+        return True
+
+    def add(name, side, status, line, level, stop, start_idx, lines, bounds=None):
+        # bounds = (upper_fn, lower_fn, window_start): every candle of the window must stay between
+        # the two lines, except the breakout candle (the latest one) once the line has been broken
+        if bounds is not None:
+            up, lo, s0 = bounds
+            end = last if status in ("breakout", "breakdown") else n
+            if not inside_lines(up, lo, s0, end):
+                return
         out.append({"pattern": name, "side": side, "status": status, "line": line,
                     "level": level, "stop": stop, "span": (T(start_idx), T(last)), "lines": lines})
 
@@ -456,6 +480,13 @@ def chart_patterns(k):
     if len(hp) >= 2 and len(lp) >= 2:
         sh, ih = _fit(hp)
         sl, il = _fit(lp)
+        # a spike that is itself a pivot must not bend its own trend line: drop the pivots that sit
+        # more than CHART_LINE_TOL off the first fit, then refit the lines through the rest
+        hp_c = [p for p in hp if abs(p[1] - (sh * p[0] + ih)) / p[1] <= CHART_LINE_TOL]
+        lp_c = [p for p in lp if abs(p[1] - (sl * p[0] + il)) / p[1] <= CHART_LINE_TOL]
+        if len(hp_c) >= 2 and len(lp_c) >= 2 and (len(hp_c) < len(hp) or len(lp_c) < len(lp)):
+            sh, ih = _fit(hp_c)
+            sl, il = _fit(lp_c)
         start = min(hp[0][0], lp[0][0])
         mean = sum(C[start:]) / (n - start)
         rh, rl = sh / mean, sl / mean                    # slopes per candle, relative to price
@@ -475,29 +506,29 @@ def chart_patterns(k):
             if flat_h and rl > FLAT_SLOPE:
                 add("Ascending Triangle", "bullish",
                     "breakout" if close > uy * up_buf else "forming",
-                    "resistance line", uy, low_key, start, [upper_seg, lower_seg])
+                    "resistance line", uy, low_key, start, [upper_seg, lower_seg], bounds=(up_line, lo_line, start))
             elif flat_l and rh < -FLAT_SLOPE:
                 add("Descending Triangle", "bearish",
                     "breakdown" if close < ly * dn_buf else "forming",
-                    "support line", ly, high_key, start, [upper_seg, lower_seg])
+                    "support line", ly, high_key, start, [upper_seg, lower_seg], bounds=(up_line, lo_line, start))
             elif rh < -FLAT_SLOPE and rl > FLAT_SLOPE:
                 if close > uy * up_buf:
                     add("Symmetrical Triangle", "bullish", "breakout", "upper trend line",
-                        uy, low_key, start, [upper_seg, lower_seg])
+                        uy, low_key, start, [upper_seg, lower_seg], bounds=(up_line, lo_line, start))
                 elif close < ly * dn_buf:
                     add("Symmetrical Triangle", "bearish", "breakdown", "lower trend line",
-                        ly, high_key, start, [upper_seg, lower_seg])
+                        ly, high_key, start, [upper_seg, lower_seg], bounds=(up_line, lo_line, start))
                 else:
                     add("Symmetrical Triangle", "neutral", "forming", "upper trend line",
-                        uy, low_key, start, [upper_seg, lower_seg])
+                        uy, low_key, start, [upper_seg, lower_seg], bounds=(up_line, lo_line, start))
             elif rh < -FLAT_SLOPE and rl < -FLAT_SLOPE and rh < rl:
                 add("Falling Wedge", "bullish",
                     "breakout" if close > uy * up_buf else "forming",
-                    "upper trend line", uy, low_key, start, [upper_seg, lower_seg])
+                    "upper trend line", uy, low_key, start, [upper_seg, lower_seg], bounds=(up_line, lo_line, start))
             elif rh > FLAT_SLOPE and rl > FLAT_SLOPE and rl > rh:
                 add("Rising Wedge", "bearish",
                     "breakdown" if close < ly * dn_buf else "forming",
-                    "lower trend line", ly, high_key, start, [upper_seg, lower_seg])
+                    "lower trend line", ly, high_key, start, [upper_seg, lower_seg], bounds=(up_line, lo_line, start))
 
     # ---- bull / bear flag: strong pole, then a short channel against it ----
     if n >= 35:
@@ -522,13 +553,13 @@ def chart_patterns(k):
                 add("Bullish Flag", "bullish",
                     "breakout" if close > boundary * up_buf else "forming",
                     "flag resistance", boundary, min(L[f_s:f_e]), f_s,
-                    [flag_seg_top, flag_seg_bot])
+                    [flag_seg_top, flag_seg_bot], bounds=(top_line, bot_line, f_s))
             if move <= -MIN_IMPULSE and rfh > FLAT_SLOPE and rfl > FLAT_SLOPE and parallel:
                 boundary = bot_line(last)
                 add("Bearish Flag", "bearish",
                     "breakdown" if close < boundary * dn_buf else "forming",
                     "flag support", boundary, max(H[f_s:f_e]), f_s,
-                    [flag_seg_top, flag_seg_bot])
+                    [flag_seg_top, flag_seg_bot], bounds=(top_line, bot_line, f_s))
     return out
 
 
@@ -582,7 +613,7 @@ def entry_signal(k, side, candle_on=True, chart_on=True):
             start = k[-p["bars"]][0]
             return {"kind": "candle", "name": p["pattern"], "side": want, "time": t,
                     "close": close, "level": o_last, "stop": stop, "line": "open of the pattern's last candle",
-                    "how": f"{p['pattern']} completed on the latest 15m candle (no 1h check)",
+                    "how": "",   # no trigger text on Telegram for direct candlestick entries
                     "span": (start, t), "lines": []}
         # confirmed entries: the one-candle pattern is on the candle before the latest, and the latest
         # candle must close in the pattern's direction (green for bullish, red for bearish)

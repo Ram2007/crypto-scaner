@@ -25,7 +25,7 @@ PATH = os.environ.get("FILTERS_FILE", "filters.json")
 RANGES = {
     "VOL_MIN_PCT_BTC": (0.01, 50), "VOL_MAX_PCT_BTC": (0.1, 100),
     "BODY_OUT_MIN": (0, 1), "WICK_MAX": (0, 1), "VOL_LOOKBACK": (2, 200), "VOL_MULT": (0.5, 5),
-    "MAX_EXTENSION_PCT": (0, 20), "HIGH_RECENT_CANDLES": (0, 20), "ENGULF_SHORT": (0, 1), "ENGULF_LOOKBACK": (0, 100), "ENGULF_LONG": (0, 1), "SWING_COUNT": (1, 10), "SWING_N": (1, 10), "OBV_EMA": (0, 200),
+    "MAX_EXTENSION_PCT": (0, 20), "HIGH_RECENT_CANDLES": (0, 20), "ENGULF_SHORT": (0, 1), "ENGULF_LOOKBACK": (0, 100), "ENGULF_LONG": (0, 1), "SWING_COUNT": (0, 10), "SWING_N": (0, 10), "OBV_EMA": (0, 200),
     "EMA_FAST": (0, 200), "EMA_SLOW": (0, 200),
     "MACD_FAST": (0, 200), "MACD_SLOW": (0, 200), "MACD_SIGNAL": (0, 200),
     "RSI_LO": (0, 100), "RSI_HI": (0, 100), "ADX_MIN": (0, 60),

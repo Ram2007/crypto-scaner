@@ -11,12 +11,10 @@
       "SWING_N": 0
     },
     "15m": {
-      "BODY_OUT_MIN": 0.5,
       "WICK_MAX": 0.25,
       "VOL_LOOKBACK": 20,
       "VOL_MULT": 1.25,
       "MAX_EXTENSION_PCT": 3.0,
-      "HIGH_RECENT_CANDLES": 1,
       "ENGULF_LONG": 1,
       "ENGULF_LOOKBACK": 20
     },
@@ -54,12 +52,10 @@
       "SWING_N": 0
     },
     "15m": {
-      "BODY_OUT_MIN": 0.5,
       "WICK_MAX": 0.25,
       "VOL_LOOKBACK": 20,
       "VOL_MULT": 1.5,
       "MAX_EXTENSION_PCT": 3.0,
-      "HIGH_RECENT_CANDLES": 1,
       "ENGULF_SHORT": 1,
       "ENGULF_LOOKBACK": 20
     },
