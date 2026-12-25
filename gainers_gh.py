@@ -824,11 +824,16 @@ def scan():
     if late:
         print(f"time budget reached: {late} coins left for the next run", flush=True)
 
+    max_open_told = False
     for (sym, chg, vol), res in zip(todo, screened):
         if not res or res == "late":
             continue
         if len(active) >= MAX_OPEN:
             print("Max open trades reached", flush=True)
+            if not max_open_told:                  # one message per scan, not one per coin
+                telegram(f"⛔ MAX OPEN TRADES REACHED ({len(active)}/{MAX_OPEN})\n"
+                         f"No new LONG trades until a position closes")
+                max_open_told = True
             break
         if ORDER_BUDGET and time.time() > RUN_START / 1000 + ORDER_BUDGET:
             print("order time budget reached, rest waits for the next run", flush=True)
@@ -899,10 +904,7 @@ def scan():
             if note.startswith("\nORDER NOT PLACED"):
                 reason = note.strip().split("\n", 1)[1] if "\n" in note.strip() else ""
                 reason = reason.replace("combined max open positions reached", "max open")
-                if reason.startswith("max open"):     # at the limit: log only, no Telegram message
-                    print(f"{sym} not placed: {reason}", flush=True)
-                else:
-                    telegram(f"⚠️🟠 {sym}\nLONG · {src_label}\nORDER NOT PLACED\n{reason}")
+                telegram(f"⚠️🟠 {sym}\nLONG · {src_label}\nORDER NOT PLACED\n{reason}")
             else:
                 pin = swings if isinstance(swings, dict) and swings.get("kind") else None   # pattern entries only
                 chart.announce(tg_msgs.entry("Gainers", sym, "long", close, stop, env=fx.ENV if LIVE else "", pattern=pin),
