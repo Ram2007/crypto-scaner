@@ -7,8 +7,8 @@
       "BTC_DROP_1H": 2.0
     },
     "1h": {
-      "SWING_COUNT": 0,
-      "SWING_N": 0
+      "SWING_COUNT": 2,
+      "SWING_N": 2
     },
     "15m": {
       "WICK_MAX": 0.25,
