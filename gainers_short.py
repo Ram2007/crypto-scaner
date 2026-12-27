@@ -47,7 +47,6 @@ VOL_MULT = 1.5             # breakdown candle volume must be above 1.5x that ave
 CONFIRM_BREAKOUT = int(os.environ.get("CONFIRM_BREAKOUT", "1"))   # 1 = a 15m breakout trades only after the next 15m candle trades beyond the breakout candle (0 = off)
 CONFIRM_WINDOW = 900000   # one 15m candle, in ms
 PATTERN_CANDLE = int(os.environ.get("PATTERN_CANDLE", "0"))   # 1 = enter on candlestick patterns, no 1h check (0 = off)
-CONFIRM_5M_PATTERN = int(os.environ.get("CONFIRM_5M_PATTERN", "1"))   # 1 = engulfing / star / soldiers / crows also need the BTC 15m check to agree (0 = off)
 PATTERN_CHART = int(os.environ.get("PATTERN_CHART", "0"))       # 1 = enter on a fresh chart-pattern breakout (0 = off)
 MAX_EXTENSION_PCT = float(os.environ.get("MAX_EXTENSION_PCT", "3.0"))   # entry close may be at most this % beyond the break level
 
@@ -759,11 +758,6 @@ def scan():
             bump("breakout")
             mark("breakout", sym)
             if pinfo:                                      # pattern entry: no 1h check
-                if CONFIRM_5M_PATTERN and pinfo["name"] in pat.STRUCT_PATTERNS:     # all candlestick patterns: BTC 15m check
-                    if not pat.btc_15m_ok(closed_klines("BTCUSDT", "15m", 100), "short"):  # BTC 15m trend / momentum
-                        return None
-                    bump("m5")
-                    mark("m5", sym)
                 bump("pattern")
                 mark("pattern", sym)
                 pinfo["label"] = f"Pattern: {pinfo['name']} ({pinfo['kind']})"

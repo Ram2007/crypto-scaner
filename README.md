@@ -53,8 +53,6 @@ Set in `filters.json`, group `"pattern"` (also the dashboard's Settings panel an
 * **Candlestick patterns: no 1h swing check and no 5m indicator check, but the two- and three-candle patterns need 5m market structure.** A pattern counts when it completes on the
   latest closed 15m candle. Long scanner: bullish patterns (Bullish Engulfing, Hammer, Morning Star, Three White Soldiers). Short scanner: bearish patterns
   (Bearish Engulfing, Shooting Star, Evening Star, Three Black Crows).
-  **Entry confirmation for all eight candlestick patterns (Hammer, Shooting Star, Bullish / Bearish Engulfing, Morning / Evening Star, Three White Soldiers, Three Black Crows; `CONFIRM_5M_PATTERN`, default 1, 0 = off): only the BTC 15m check below. There is no 1m structure check and no 5m EMA check.**
-  **BTC 15m check (all eight candlestick patterns; chart patterns and breakouts are not affected):** on the last closed BTCUSDT 15m candles a long needs EMA 9 above EMA 21 and a short needs EMA 9 below EMA 21. Nothing else is checked (no RSI, no close vs EMA 20, no EMA 20 vs EMA 50). At least 30 closed BTC 15m candles are read. It is controlled by the `CONFIRM_5M_PATTERN` switch (0 = off).
   **Candlestick patterns need no support / resistance range.** They are judged on their own shape, wherever they form.
 * **Engulfing patterns: volume rule.** The engulfing candle's volume must be at least 1.5x the average volume of the 20 candles before it. Set by `ENGULF_VOLUME_MULT` (1.5) and `ENGULF_VOL_LOOKBACK` (20) in `patterns.py`.
 * **Chart patterns: breakout, then retest, then confirmation.** Entry is not taken on the breakout candle itself.

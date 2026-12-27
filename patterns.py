@@ -26,8 +26,6 @@ Entry rule (entry_signal):
     that confirmation close. The previous 15m close must be on the
     other side of the level from the latest close (long: previous close <= level < latest
     close; short: previous close >= level > latest close). Forming patterns never trade.
-Two- and three-candle patterns (engulfing, stars, soldiers, crows) are additionally confirmed by the
-BTC 15m check (btc_15m_ok), checked by the scanners at entry time.
 This module does not place orders. The scanners call entry_signal() and decide.
 """
 
@@ -89,11 +87,6 @@ SR_TOUCH_PCT = 0.30        # a price counts as 'at the zone' within 0.30% of its
 SR_MIN_TOUCHES = 2
 
 # ---------- 5m market structure confirmation (two- and three-candle patterns) ----------
-BTC_15M_MIN = 30              # closed BTC 15m candles needed for a stable EMA 21
-STRUCT_PATTERNS = {        # patterns that must also pass btc_15m_ok at entry time
-    "Hammer", "Shooting Star", "Bullish Engulfing", "Bearish Engulfing",
-    "Morning Star", "Evening Star", "Three White Soldiers", "Three Black Crows",
-}
 
 
 def _cluster(pivots):
@@ -628,15 +621,3 @@ def _ema(vals, n):
     for v in vals[n:]:
         e = v * k + e * (1 - k)
     return e
-
-
-def btc_15m_ok(btc15, side):
-    """BTC 15m check on CLOSED BTCUSDT 15m candles (oldest first); used for all eight candlestick patterns.
-    long : EMA 9 > EMA 21.   short: EMA 9 < EMA 21."""
-    if len(btc15) < BTC_15M_MIN:
-        return False
-    closes = [float(r[4]) for r in btc15]
-    e9, e21 = _ema(closes, 9), _ema(closes, 21)
-    if e9 is None or e21 is None:
-        return False
-    return e9 > e21 if side == "long" else e9 < e21

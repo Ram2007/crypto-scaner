@@ -176,27 +176,7 @@ assert "Bearish Engulfing" in eng(rising, shift(bear_eng, -30))
 print("ok  engulfing found wherever it forms (no location rule)")
 print("pattern checks passed")
 
-# ---- confirmation: only the BTC 15m check (no 1m structure, no 5m EMA) ----
-assert not hasattr(P, "structure_1m_ok") and not hasattr(P, "structure_ok")   # the 1m structure check was removed
-assert not hasattr(P, "ema_5m_ok")      # the 5m EMA check was removed
-
-assert P.STRUCT_PATTERNS == {"Hammer", "Shooting Star", "Bullish Engulfing", "Bearish Engulfing", "Morning Star",
-                             "Evening Star", "Three White Soldiers", "Three Black Crows"}
-print("ok  the BTC 15m check applies to all eight candlestick patterns")
-print("confirmation checks passed")
-
-# ---- BTC 15m check (all eight candlestick patterns): only EMA 9 vs EMA 21 ----
-def btc(prices):
-    return [[i * 900000, p, p + 5, p - 5, p, 100.0] for i, p in enumerate(prices)]
-
-up_p = [60000 + i * 20 for i in range(80)]                  # steady rise: EMA 9 > EMA 21
-down_p = [62000 - i * 20 for i in range(80)]                # steady fall: EMA 9 < EMA 21
-assert P.btc_15m_ok(btc(up_p), "long") and not P.btc_15m_ok(btc(up_p), "short")
-assert P.btc_15m_ok(btc(down_p), "short") and not P.btc_15m_ok(btc(down_p), "long")
-# a one-candle dip below EMA 20 no longer matters (the close vs EMA 20 rule was removed): the long still passes
-dip = up_p[:-1] + [up_p[-2] - 500]
-assert P.btc_15m_ok(btc(dip), "long")
-assert not hasattr(P, "_rsi") and not hasattr(P, "BTC_REQUIRE_EMA20_50")   # RSI and EMA 20/50 rules removed
-assert not P.btc_15m_ok(btc(up_p[:20]), "long")             # fewer than 30 closed BTC 15m candles
-print("ok  BTC 15m: long needs EMA9 > EMA21, short needs EMA9 < EMA21 (nothing else)")
+# ---- the BTC 15m check for candlestick patterns was removed ----
+assert not hasattr(P, "btc_15m_ok") and not hasattr(P, "STRUCT_PATTERNS")
+print("ok  no BTC 15m check on candlestick patterns")
 print("btc checks passed")
