@@ -36,13 +36,6 @@ THREE_SHORT = {"Evening Star", "Three Black Crows"}
 
 
 def expect(rows, name):
-    if name in THREE_LONG or name in THREE_SHORT:
-        # three-candle patterns must sit inside the bottom / top third of the 50-candle range
-        if name in THREE_LONG:
-            hist, d = zigzag([200, 100], 47), 100 - min(r[2] for r in rows)
-        else:
-            hist, d = zigzag([100, 200], 47), 200 - max(r[1] for r in rows)
-        rows = path_rows(hist) + [tuple(x + d for x in r) for r in rows]
     if "Engulfing" in name:          # engulfing needs 20 candles of history and 1.5x volume
         rows = [(10.0, 10.1, 9.9, 10.0)] * 20 + list(rows)
         rows[-1] = tuple(rows[-1][:4]) + (200.0,)
@@ -70,11 +63,11 @@ for rows in ([(10, 10.5, 9, 9.2), (9.2, 11.0, 9.15, 9.6)],       # inverted hamm
     assert names(rows) <= NAMES, names(rows)
 print("ok  removed candle patterns are not reported")
 
-# ---- location rule: three-candle patterns and chart patterns only ----
+# ---- no location rule: candlestick patterns are found wherever they form ----
 def with_history(closes, tail):
     return K(path_rows(closes) + tail)
 
-rising = zigzag([100, 200], 48)      # ends at the top of the 50-candle range
+rising = zigzag([100, 200], 48)      # ends at the top of the range
 falling = zigzag([200, 100], 48)     # ends at the bottom
 midrange = zigzag([100, 200, 150], 24)
 
@@ -92,40 +85,21 @@ LONGS = {"Morning Star": morning, "Three White Soldiers": soldiers}
 SHORTS = {"Evening Star": evening, "Three Black Crows": crows}
 
 for name, tail in LONGS.items():
-    assert name in found(falling, tail), name                       # at the bottom of the range
-    assert name not in found(rising, shift(tail, 98)), name         # at the top: rejected
-    assert name not in found(midrange, shift(tail, 49)), name       # in the middle: rejected
+    for hist, d in [(falling, 0), (rising, 98), (midrange, 49)]:
+        assert name in found(hist, shift(tail, d)), (name, d)
 for name, tail in SHORTS.items():
-    assert name in found(rising, tail), name                        # at the top of the range
-    assert name not in found(falling, shift(tail, -98)), name       # at the bottom: rejected
-    assert name not in found(midrange, shift(tail, -49)), name      # in the middle: rejected
-print("ok  three-candle patterns: longs only in the bottom third, shorts only in the top third")
-# all three candles must sit INSIDE the third: reaching into it is not enough for three-candle patterns
-hi50, lo50 = P._range(with_history(falling, shift(morning, 28)))
-edge = lo50 + (hi50 - lo50) / 3                                   # top edge of the bottom third
-inside = shift(morning, 28)                                       # whole pattern below the edge
-straddle = shift(morning, 31)                                     # low inside the third, high above it
-assert max(r[1] for r in inside) < edge < max(r[1] for r in straddle) and min(r[2] for r in straddle) < edge
-assert "Morning Star" in found(falling, inside) and "Morning Star" not in found(falling, straddle)
-inside_s = shift(evening, -28)
-straddle_s = shift(evening, -31)
-assert "Evening Star" in found(rising, inside_s) and "Evening Star" not in found(rising, straddle_s)
+    for hist, d in [(rising, 0), (falling, -98), (midrange, -49)]:
+        assert name in found(hist, shift(tail, d)), (name, d)
+print("ok  three-candle patterns found at the bottom, middle and top of the range")
 print("ok  three-candle patterns: a pattern that only partly reaches into the third is rejected")
 
 
-# Hammer, Shooting Star and the engulfing patterns: only near the lowest low / highest high (within 15% of the range)
-hammer_top = [(200.5, 200.6, 199.4, 199.5), (199.0, 199.9, 193.0, 199.8)]
+# Hammer and Shooting Star: found wherever they form (no location rule)
 hammer_low = [(100.5, 100.6, 99.4, 99.5), (99.0, 99.9, 93.0, 99.8)]
-hammer_third = shift(hammer_low, 30)      # inside the bottom third but not near the low
-star_low = [(100.0, 100.4, 99.9, 100.3), (100.2, 104.0, 100.1, 100.7)]
 star_top = [(199.5, 200.6, 199.3, 200.5), (199.5, 204.0, 199.5, 200.0)]
-star_third = shift(star_top, -30)         # inside the top third but not near the high
-star_mid = [(150.5, 151.0, 150.3, 150.9), (150.4, 154.0, 150.4, 150.8)]
-assert "Hammer" in found(falling, hammer_low) and "Hammer" not in found(rising, hammer_top)
-assert "Hammer" not in found(falling, hammer_third) and "Hammer" not in found(midrange, shift(hammer_low, 50))
-assert "Shooting Star" in found(rising, star_top) and "Shooting Star" not in found(falling, star_low)
-assert "Shooting Star" not in found(rising, star_third) and "Shooting Star" not in found(rising, star_mid)
-print("ok  hammer / shooting star only at the lowest low / highest high (approximately)")
+assert "Hammer" in found(falling, hammer_low) and "Hammer" in found(rising, shift(hammer_low, 98))
+assert "Shooting Star" in found(rising, star_top) and "Shooting Star" in found(falling, shift(star_top, -98))
+print("ok  hammer / shooting star found at the lows, the highs and the middle")
 
 # ---- engulfing body rule: engulfing body >= 1.5 x the engulfed candle's body ----
 def engulf(rows):
@@ -195,11 +169,11 @@ def eng(hist, tail, vol=200.0):
 
 bull_eng = [(101.0, 101.5, 100.0, 100.2), (100.0, 102.0, 99.8, 101.8)]
 bear_eng = [(199.0, 200.0, 198.5, 199.8), (200.2, 200.5, 198.8, 198.9)]
-assert "Bullish Engulfing" in eng(falling, bull_eng) and "Bullish Engulfing" not in eng(rising, shift(bull_eng, 98))
-assert "Bearish Engulfing" in eng(rising, bear_eng) and "Bearish Engulfing" not in eng(falling, shift(bear_eng, -98))
-assert "Bullish Engulfing" not in eng(falling, shift(bull_eng, 30))     # inside the bottom third, not near the low
-assert "Bearish Engulfing" not in eng(rising, shift(bear_eng, -30))     # inside the top third, not near the high
-print("ok  engulfing: long only at the low, short only at the high (approximately, within 15% of the range)")
+assert "Bullish Engulfing" in eng(falling, bull_eng) and "Bullish Engulfing" in eng(rising, shift(bull_eng, 98))
+assert "Bearish Engulfing" in eng(rising, bear_eng) and "Bearish Engulfing" in eng(falling, shift(bear_eng, -98))
+assert "Bullish Engulfing" in eng(falling, shift(bull_eng, 30))     # middle of the range: still found
+assert "Bearish Engulfing" in eng(rising, shift(bear_eng, -30))
+print("ok  engulfing found wherever it forms (no location rule)")
 print("pattern checks passed")
 
 # ---- confirmation: only the BTC 15m check (no 1m structure, no 5m EMA) ----

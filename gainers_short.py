@@ -37,11 +37,7 @@ REQUIRE_FUTURES = os.environ.get("REQUIRE_FUTURES_MARKET", "1") == "1"
 
 # ---------- coin filters (losers) ----------
 # MOMENTUM SHORT: no 24h price change filter (any 24h change is allowed)
-MIN_DROP = float("-inf")
-MAX_DROP = float("inf")
-# 24h quote volume must be 0.2% - 5% of BTCUSDT's own 24h quote volume
-VOL_MIN_PCT_BTC = 0.1
-VOL_MAX_PCT_BTC = 5.0
+MOVE_MIN_PCT = 10.0   # keep coins whose 24h change is MORE than this % up or down (no volume filter)
 
 # ---------- 15m entry ----------
 # 15m breakout levels: pivot / ATR method in pivot_breakout.py (no 50%-of-body rule)
@@ -71,7 +67,7 @@ TP_PCT = 0.95              # final take profit, 95% below entry (a short cannot 
 LADDER_STEP = 5            # profit lock starts at +5% gain (breakeven at +5%)
 LOCK_CAP = 95             # lock = gain - 5, stops rising at +95% (reached at +100% gain)
 MAX_LOSS_PCT = 0.05        # hard stop: never lose more than 5% from entry
-ATR_TRAIL = int(os.environ.get("ATR_TRAIL", "1"))   # 1 = trailing stop 2 x ATR(14, 15m) from the best price; 0 = old profit ladder
+ATR_TRAIL = int(os.environ.get("ATR_TRAIL", "1"))   # 1 = ATR trailing stop (3 x ATR(14, 15m) from the best price, once 1% in profit); 0 = old profit ladder
 MAX_STOP_PCT = float(os.environ.get("MAX_STOP_PCT", "5.0"))  # skip the trade if the initial stop is more than 5% from entry
 # first stop (until +5%): the +5% hard stop, or a 15m candle CLOSING above the
 # breakdown level, whichever comes first
@@ -546,7 +542,7 @@ def manage(sym, t):
     if (px <= t["stop"]) if long_ else (px >= t["stop"]):
         finish(sym, t, stop_reason(t, "STOP HIT (breakdown candle high)"), t["stop"])
         return False
-    if ATR_TRAIL:                               # trailing stop: 2 x ATR(14) of 15m candles from the best price
+    if ATR_TRAIL:                               # trailing stop: 3 x ATR(14) of 15m candles from the best price, once 1% in profit
         a = trail.atr(k)
         if a is not None:
             new_stop = trail.atr_stop(SIDE, t["entry"], t.get("best", t["entry"]), a,
@@ -686,15 +682,6 @@ def scan():
         funnel.update(run=RUN_START, btc="nodata", total=0, movers=0)
         return
     cands, total = [], 0
-    btc_vol = next((float(t["quoteVolume"]) for t in rows if t["symbol"] == "BTCUSDT"), 0.0)
-    if btc_vol <= 0:
-        DATA_FAIL.append("BTCUSDT 24h volume missing from the Spot ticker")
-        print("ERROR: BTCUSDT 24h volume missing, cannot apply the volume filter", flush=True)
-        return
-    vol_lo, vol_hi = btc_vol * VOL_MIN_PCT_BTC / 100, btc_vol * VOL_MAX_PCT_BTC / 100
-    funnel["btc_vol"] = round(btc_vol)
-    print(f"BTCUSDT 24h volume {btc_vol / 1e6:,.0f}M USDT -> coin volume must be "
-          f"{vol_lo / 1e6:,.1f}M - {vol_hi / 1e6:,.1f}M USDT", flush=True)
     for t in rows:
         s = t["symbol"]
         if not s.endswith("USDT"):
@@ -704,7 +691,7 @@ def scan():
         if base in STABLES or base in WRAPPED:
             continue
         total += 1
-        if vol_lo <= vol <= vol_hi and -MAX_DROP <= chg <= -MIN_DROP:
+        if abs(chg) > MOVE_MIN_PCT:
             cands.append((s, chg, vol))
     cands.sort(key=lambda x: x[1])            # biggest losers first
     if total < MIN_UNIVERSE:

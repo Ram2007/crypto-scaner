@@ -48,22 +48,22 @@ assert P._sr_label(100.0, [], []) == "mid"
 assert P._sr_label(105.0, sup, []) == "mid"
 print("ok  label: price inside a support zone -> 'low', no zone -> 'mid'")
 
-# 4) candle gate: a bullish engulfing whose low sits at a support zone is accepted;
-#    the same engulfing with no support zone, or far above support, is rejected
+# 4) no location gate for candlesticks: the engulfing is accepted with or without a support zone,
+#    and wherever its low sits
 base = flat(110, 5) + swing_low_at(100) + flat(110, 5) + swing_low_at(100.1) + flat(110, 6)
 engulf = [(100.6, 100.7, 99.9, 100.1, 100.0),      # red candle
-          (99.9, 101.6, 99.8, 101.5, 400.0)]       # green engulfing with big volume, low at support
+          (99.9, 101.6, 99.8, 101.5, 400.0)]       # green engulfing with big volume
 got = {r["pattern"] for r in P.candle_patterns(K(base + engulf))}
 assert "Bullish Engulfing" in got, got
-print("ok  gate: engulfing with its low at a support zone -> accepted")
+print("ok  no gate: engulfing at a support zone -> accepted")
 
 no_zone = {r["pattern"] for r in P.candle_patterns(K(flat(110, 40) + engulf))}
-assert "Bullish Engulfing" not in no_zone, no_zone
-print("ok  gate: same engulfing with no support zone -> rejected")
+assert "Bullish Engulfing" in no_zone, no_zone
+print("ok  no gate: same engulfing with no support zone -> accepted")
 
 far = base + [(101.6, 101.7, 101.0, 101.1, 100.0), (101.0, 102.6, 100.9, 102.5, 400.0)]
 far_got = {r["pattern"] for r in P.candle_patterns(K(far))}
-assert "Bullish Engulfing" not in far_got, far_got
-print("ok  gate: engulfing well above support -> rejected")
+assert "Bullish Engulfing" in far_got, far_got
+print("ok  no gate: engulfing well above support -> accepted")
 
 print("\nall S/R zone checks passed")

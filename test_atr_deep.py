@@ -80,19 +80,18 @@ scaled = [[r[0], r[1] * 3, r[2] * 3, r[3] * 3, r[4] * 3, r[5]] for r in base]
 assert trail.atr(base) >= 0 and abs(trail.atr(scaled) - 3 * trail.atr(base)) < 1e-9
 print("ok  ATR >= 0 and scales linearly with price")
 
-# ================= 2. multiple =================
-for side, best, want in [("long", 100, 2), ("long", 104.999999, 2), ("long", 105, 2), ("long", 105.0001, 3),
-                         ("long", 90, 2), ("short", 100, 2), ("short", 95, 2), ("short", 94.9999, 3),
-                         ("short", 105, 2)]:
-    got = trail.atr_mult(side, 100.0, best)
-    assert got == want, (side, best, got, want)
-print("ok  multiple: 2 up to and including 5%, 3 strictly above, short mirror, losing trades use 2")
+# ================= 2. multiple and activation =================
+for side, best in [("long", 100), ("long", 90), ("long", 150), ("short", 100), ("short", 105), ("short", 50)]:
+    assert trail.atr_mult(side, 100.0, best) == 3.0, (side, best)
+print("ok  multiple is always 3")
 
-# no float artefact at the boundary, for many entry prices
+# activation: exactly 1% in profit counts, anything less does not (many entry prices)
 for entry in [0.0001, 0.37, 1.0, 2.5, 137.0, 9999.9]:
-    assert trail.atr_mult("long", entry, entry * 1.05) == 2.0, entry
-    assert trail.atr_mult("short", entry, entry * 0.95) == 2.0, entry
-print("ok  the 5% boundary holds for entries from 0.0001 to 9999.9")
+    assert trail.atr_active("long", entry, entry * 1.01), entry
+    assert trail.atr_active("short", entry, entry * 0.99), entry
+    assert not trail.atr_active("long", entry, entry * 1.0099), entry
+    assert not trail.atr_active("short", entry, entry * 0.9901), entry
+print("ok  the 1% activation boundary holds for entries from 0.0001 to 9999.9")
 
 # ================= 3. stop formula on random paths =================
 def path(seed, n=200, start=100.0, vol=1.5):
@@ -147,7 +146,7 @@ assert abs(trail.atr_stop("long", 100, 100, 10.0, init_stop=101.0) - 95.0) < 1e-
 assert abs(trail.atr_stop("short", 100, 100, 10.0, init_stop=None) - 105.0) < 1e-9
 assert abs(trail.atr_stop("short", 100, 100, 10.0, init_stop=99.0) - 105.0) < 1e-9
 # small ATR: the ATR candidate (98) is tighter than the hard stop (95), so it wins
-assert abs(trail.atr_stop("long", 100, 100, 1.0, init_stop=None) - 98.0) < 1e-9
+assert abs(trail.atr_stop("long", 100, 101, 1.0, init_stop=None) - 98.0) < 1e-9
 print("ok  missing or wrong-side initial stop falls back to the 5% hard stop; a tighter ATR stop wins")
 
 # a tighter max_loss moves the floor

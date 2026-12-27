@@ -55,17 +55,26 @@ def lock_pct(step):
     return min(step, LADDER_STEP + LOCK_CAP) - LOCK_OFFSET
 
 
-ATR_PERIOD = 14      # Wilder ATR period, on 15m candles
-ATR_MULT = 2.0       # the trailing stop sits this many ATRs from the best price (up to +5%)
-ATR_MULT_BIG = 3.0   # ...and this many once the best price is more than BIG_GAIN_PCT above entry
-BIG_GAIN_PCT = 5.0
+# ATR trailing-stop settings, editable in filters.json (top-level "trail" block):
+#   ATR_PERIOD = Wilder ATR period on 15m candles; ATR_MULT = ATRs from the best price;
+#   ATR_ACTIVATE_PCT = the ATR trail starts once the best price is at least this % past entry.
+import filters_cfg
+
+_TRAIL = filters_cfg.load_trail({"ATR_PERIOD": 14, "ATR_MULT": 3.0, "ATR_ACTIVATE_PCT": 1.0})
+ATR_PERIOD = _TRAIL["ATR_PERIOD"]
+ATR_MULT = _TRAIL["ATR_MULT"]
+ATR_ACTIVATE_PCT = _TRAIL["ATR_ACTIVATE_PCT"]
 
 
 def atr_mult(side, entry, best):
-    """ATR multiple for the trailing stop: 3 when the best price is more than 5% past entry,
-    otherwise 2. Based on the best price since entry (the same basis as the stop)."""
-    gain = round(gain_pct(side, entry, best), 9)     # round: 105/100 must count as exactly 5%
-    return ATR_MULT_BIG if gain > BIG_GAIN_PCT else ATR_MULT
+    """ATR multiple for the trailing stop: always ATR_MULT (3)."""
+    return ATR_MULT
+
+
+def atr_active(side, entry, best):
+    """True once the best price since entry is at least ATR_ACTIVATE_PCT (1%) in profit.
+    Before that the stop stays at the initial stop. Rounded so 101/100 counts as exactly 1%."""
+    return round(gain_pct(side, entry, best), 9) >= ATR_ACTIVATE_PCT
 
 
 def atr(klines, period=ATR_PERIOD):
@@ -86,12 +95,14 @@ def atr(klines, period=ATR_PERIOD):
 
 def atr_stop(side, entry, best, atr_value, init_stop=None, max_loss=0.05, mult=None):
     """Trailing stop = best price (highest high for a long, lowest low for a short) minus
-    (plus) mult x ATR, where mult is 2, or 3 once the best price is more than 5% past entry.
+    (plus) 3 x ATR. Until the best price is 1% past entry the stop is just the initial stop.
     Never looser than the initial stop. The caller keeps it monotone (tighter() only)."""
+    first = initial_stop(side, entry, max_loss, init_stop)
+    if not atr_active(side, entry, best):
+        return first
     if mult is None:
         mult = atr_mult(side, entry, best)
     base = best - mult * atr_value if is_long(side) else best + mult * atr_value
-    first = initial_stop(side, entry, max_loss, init_stop)
     return max(base, first) if is_long(side) else min(base, first)
 
 

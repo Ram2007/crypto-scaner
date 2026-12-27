@@ -13,6 +13,8 @@ Rules:
 - A value that is not a number, not finite, out of RANGES, or not a whole number for an
   integer setting is ignored (a warning is logged) and the default is kept.
 - If the file is missing or not valid JSON, every default is used.
+- Trailing-stop (ATR) values live in the top-level \"trail\" block: {\"trail\": {\"ATR_PERIOD\": 14,
+  \"ATR_MULT\": 3.0, \"ATR_ACTIVATE_PCT\": 1.0}}. Same validation rules; see load_trail().
 The values each scan actually used are saved in the state file ("settings"), so the
 dashboard can show what is in effect.
 """
@@ -23,7 +25,6 @@ import os
 PATH = os.environ.get("FILTERS_FILE", "filters.json")
 
 RANGES = {
-    "VOL_MIN_PCT_BTC": (0.01, 50), "VOL_MAX_PCT_BTC": (0.1, 100),
     "BODY_OUT_MIN": (0, 1), "WICK_MAX": (0, 1), "VOL_LOOKBACK": (2, 200), "VOL_MULT": (0.5, 5),
     "MAX_EXTENSION_PCT": (0, 20), "HIGH_RECENT_CANDLES": (0, 20), "ENGULF_SHORT": (0, 1), "ENGULF_LOOKBACK": (0, 100), "ENGULF_LONG": (0, 1), "SWING_COUNT": (0, 10), "SWING_N": (0, 10), "OBV_EMA": (0, 200),
     "EMA_FAST": (0, 200), "EMA_SLOW": (0, 200),
@@ -32,9 +33,10 @@ RANGES = {
     "BTC_DROP_4H": (0, 30), "BTC_DROP_1H": (0, 30), "BTC_RISE_4H": (0, 30), "BTC_RISE_1H": (0, 30),
     "MAX_STOP_PCT": (0.5, 20), "MAX_OPEN": (1, 50), "TRADE_USD": (10, 5000), "MARGIN_USD": (1, 1000),
     "PATTERN_CANDLE": (0, 1), "PATTERN_CHART": (0, 1),
+    "MOVE_MIN_PCT": (0.1, 100),
 }
 
-_COMMON = ["VOL_MIN_PCT_BTC", "VOL_MAX_PCT_BTC", "BODY_OUT_MIN", "WICK_MAX", "VOL_LOOKBACK",
+_COMMON = ["MOVE_MIN_PCT", "BODY_OUT_MIN", "WICK_MAX", "VOL_LOOKBACK",
            "VOL_MULT", "MAX_EXTENSION_PCT", "HIGH_RECENT_CANDLES", "ENGULF_LOOKBACK", "SWING_COUNT", "SWING_N", "EMA_FAST", "EMA_SLOW",
            "MACD_FAST", "MACD_SLOW", "MACD_SIGNAL", "OBV_EMA", "RSI_LO", "RSI_HI",
            "ADX_MIN", "MAX_STOP_PCT", "MAX_OPEN", "TRADE_USD", "MARGIN_USD", "PATTERN_CANDLE", "PATTERN_CHART"]
@@ -47,8 +49,8 @@ KEYS = {
 # Timeframe groups used by the dashboard and the Worker. The file may be grouped
 # ({"long": {"24h": {...}, "1h": {...}}}) or flat ({"long": {"VOL_MULT": 1.25}}).
 GROUP_OF = {
-    "VOL_MIN_PCT_BTC": "24h", "VOL_MAX_PCT_BTC": "24h",
     "BTC_DROP_4H": "24h", "BTC_DROP_1H": "24h", "BTC_RISE_4H": "24h", "BTC_RISE_1H": "24h",
+    "MOVE_MIN_PCT": "24h",
     "SWING_COUNT": "1h", "SWING_N": "1h",
     "BODY_OUT_MIN": "15m", "WICK_MAX": "15m", "VOL_LOOKBACK": "15m", "VOL_MULT": "15m",
     "MAX_EXTENSION_PCT": "15m", "HIGH_RECENT_CANDLES": "15m", "ENGULF_SHORT": "15m", "ENGULF_LOOKBACK": "15m", "ENGULF_LONG": "15m",
@@ -113,3 +115,48 @@ def load(side, current):
 def snapshot(side, g):
     """The values in effect for this side (after load), for the dashboard."""
     return {k: g[k] for k in KEYS[side] if k in g}
+
+
+# Trailing-stop (ATR) settings, read from the top-level "trail" block of filters.json.
+TRAIL_RANGES = {"ATR_PERIOD": (2, 100), "ATR_MULT": (0.5, 10), "ATR_ACTIVATE_PCT": (0, 20)}
+TRAIL_INT = {"ATR_PERIOD"}
+
+
+def load_trail(defaults):
+    """Return {name: value} for the trailing-stop settings: defaults, overridden by filters.json."""
+    out = dict(defaults)
+    try:
+        with open(PATH) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return out
+    except Exception as e:                      # noqa: BLE001
+        print(f"filters.json not used for trail ({type(e).__name__}: {e}); defaults kept", flush=True)
+        return out
+    block = data.get("trail") if isinstance(data, dict) else None
+    if not isinstance(block, dict):
+        return out
+    for k in defaults:
+        if k not in block or k not in TRAIL_RANGES:
+            continue
+        raw = block[k]
+        try:
+            x = float(raw)
+        except (TypeError, ValueError):
+            print(f"filters.json trail.{k}={raw!r} is not a number; default kept", flush=True)
+            continue
+        lo, hi = TRAIL_RANGES[k]
+        if isinstance(raw, bool) or not math.isfinite(x) or not (lo <= x <= hi):
+            print(f"filters.json trail.{k}={raw!r} out of range {lo}-{hi}; default kept", flush=True)
+            continue
+        if k in TRAIL_INT:
+            if x != int(x):
+                print(f"filters.json trail.{k}={raw!r} must be a whole number; default kept", flush=True)
+                continue
+            out[k] = int(x)
+        else:
+            out[k] = x
+    overrides = {k: out[k] for k in defaults if out[k] != defaults[k]}
+    if overrides:
+        print(f"filters.json trail overrides: {overrides}", flush=True)
+    return out

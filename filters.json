@@ -1,8 +1,7 @@
 {
   "long": {
     "24h": {
-      "VOL_MIN_PCT_BTC": 0.1,
-      "VOL_MAX_PCT_BTC": 5.0,
+      "MOVE_MIN_PCT": 10.0,
       "BTC_DROP_4H": 2.5,
       "BTC_DROP_1H": 2.0
     },
@@ -42,8 +41,7 @@
   },
   "short": {
     "24h": {
-      "VOL_MIN_PCT_BTC": 0.1,
-      "VOL_MAX_PCT_BTC": 5.0,
+      "MOVE_MIN_PCT": 10.0,
       "BTC_RISE_4H": 2.5,
       "BTC_RISE_1H": 2.0
     },
@@ -80,5 +78,10 @@
       "PATTERN_CANDLE": 0,
       "PATTERN_CHART": 0
     }
+  },
+  "trail": {
+    "ATR_PERIOD": 14,
+    "ATR_MULT": 3.0,
+    "ATR_ACTIVATE_PCT": 1.0
   }
 }

@@ -9,14 +9,9 @@ Chart patterns are unchanged.
 
 Input: Binance-style klines, oldest first: [open_time, open, high, low, close, ...].
 
-Location rule (support and resistance zones, see sr_zones), for ALL eight candlestick patterns
-and for chart patterns. The 50-candle high and low are NOT used:
-  - support / resistance zones come from pivot clusters (pivot = swing high or low with 3 candles on
-    each side, zone = pivots within 0.30% of each other, at least 2 touches);
-  - longs: the pattern's lowest low must sit inside a support zone;
-  - shorts: the pattern's highest high must sit inside a resistance zone;
-  - chart patterns: longs need their key low at a support zone, shorts their key high at a resistance zone;
-  - no zone, no trade.
+No location rule: candlestick and chart patterns are judged on their own shape, wherever they form.
+Support / resistance zones (sr_zones) are still computed by the module but are not a gate. The
+50-candle high and low are NOT used.
   - engulfing patterns (bullish and bearish): the engulfing candle's body must be at least 1.5 x the
     engulfed candle's body, and its volume at least 1.5 x the average of the 20 candles before it.
   - candlestick entries are taken only on a finished candle (close time has passed).
@@ -66,7 +61,6 @@ FLAG_PARALLEL = 0.0005      # flag channel: |upper slope - lower slope| / price 
 MIN_IMPULSE = 0.04          # flag pole: at least a 4% move before the flag
 FLAG_BARS = 14              # flag length in candles (before the latest candle)
 FLAG_PIVOT_N = 1           # swing bars each side inside the flag
-RANGE_BARS = 50
 
 # ---------- confirmed candlestick entries ----------
 # One-candle and two-candle patterns wait for the next candle to close in their direction
@@ -100,12 +94,6 @@ STRUCT_PATTERNS = {        # patterns that must also pass btc_15m_ok at entry ti
     "Hammer", "Shooting Star", "Bullish Engulfing", "Bearish Engulfing",
     "Morning Star", "Evening Star", "Three White Soldiers", "Three Black Crows",
 }
-ZONE_GATE_ENABLED = True   # tests switch this off to confirm a shape is detected before the gate
-
-
-def _range(k):
-    rows = k[-RANGE_BARS:]
-    return max(float(r[2]) for r in rows), min(float(r[3]) for r in rows)
 
 
 def _cluster(pivots):
@@ -251,7 +239,6 @@ def candle_patterns(k):
     (bullish) or highest high (bearish)}. Bullish results must sit at the lows."""
     if len(k) < 2:
         return []
-    sup, res = sr_zones(k)
     i = len(k) - 1
     o, h, l, c = _ohlc(k, i)
     rng = h - l
@@ -265,16 +252,8 @@ def candle_patterns(k):
     out = []
 
     def add(name, side, bars, pat_low, pat_high, whole=False, extreme=False):
-        # location rule: longs only when the pattern's lowest low sits at a support zone,
-        # shorts only when its highest high sits at a resistance zone (see sr_zones)
-        if side == "bullish":
-            if ZONE_GATE_ENABLED and _sr_label(pat_low, sup, res) != "low":
-                return
-            stop = pat_low
-        else:
-            if ZONE_GATE_ENABLED and _sr_label(pat_high, sup, res) != "high":
-                return
-            stop = pat_high
+        # no location gate: the stop is the pattern's low (bullish) or high (bearish)
+        stop = pat_low if side == "bullish" else pat_high
         out.append({"pattern": name, "side": side, "status": "", "bars": bars, "stop": stop})
 
     prev_bear = pc < po

@@ -5,15 +5,15 @@ does one stop-manager pass. Data = Binance Spot (`market_data.py`); orders = Bin
 (`futures_exec.py`); stops = `stop_manager.py`, `trail.py`, `gitsync.py`.
 
 ## Entry rules (both sides mirrored)
-* **24h change:** Long -15% to +20%. Short 0% down to -15%.
-* **Volume:** 0.2% - 5% of BTCUSDT's 24h quote volume. BTC 1h/4h filter. **No funding-rate filters.**
+* **24h move:** a coin is kept only if its 24h change is more than `MOVE_MIN_PCT` (10%) up or down. Long and short use the same rule. Set in `filters.json` (24h group).
+* **Volume:** no volume filter. BTC 1h/4h filter. **No funding-rate filters.**
 * **Confirmation (CONFIRM_BREAKOUT, default 1):** a 15m breakout does not trade on its own candle. As soon as the NEXT 15m candle trades above the breakout candle's high (long) or below its low (short), the trade is taken at the current price; the candle does not have to close. At that moment the price must still be beyond the breakout candle's high / low and within MAX_EXTENSION_PCT of the level. If the candle ends without trading beyond it, the breakout is cancelled. The scanner checks the fresh 1m candles of the confirmation candle on every scan. Pending breakouts are kept in the state file and expire after three windows.
 * **15m fresh breakout:** the latest closed candle closes beyond the body high (long) / body low (short) of
   the 50 candles before the breakout candle. Body high = higher of open and close; body low = lower of open and close. Wicks are never used. Rejected when:
   * **extended** - the closed candle is more than `MAX_EXTENSION_PCT` (3%) beyond the level.
 * **1h market structure only, no EMA filter (needs 2 swing highs and 2 swing lows, swing = 2 bars each side):** long = higher swing high + higher swing low; short = lower swing
   high + lower swing low. Price does not have to break the swing levels.
-* **Hammer, Shooting Star and engulfing patterns (confirmed entries):** every one- and two-candle pattern waits for the next 15m candle to close in its direction, and the entry is taken at that confirmation candle's close. Bullish (long): Hammer, Bullish Engulfing. Bearish (short): Shooting Star, Bearish Engulfing. Morning Star, Evening Star, Three White Soldiers and Three Black Crows enter at the close of the candle that completes them. A bullish pattern needs a green confirmation close, a bearish one a red close. The stop is the pattern's low (bullish) or high (bearish). A bullish pattern must form at a support zone, and a bearish pattern at a resistance zone (see Location rule). A forming candle never triggers an entry.
+* **Hammer, Shooting Star and engulfing patterns (confirmed entries):** every one- and two-candle pattern waits for the next 15m candle to close in its direction, and the entry is taken at that confirmation candle's close. Bullish (long): Hammer, Bullish Engulfing. Bearish (short): Shooting Star, Bearish Engulfing. Morning Star, Evening Star, Three White Soldiers and Three Black Crows enter at the close of the candle that completes them. A bullish pattern needs a green confirmation close, a bearish one a red close. The stop is the pattern's low (bullish) or high (bearish). A forming candle never triggers an entry.
 * **Engulfing body and timing:** the engulfing candle's body must be at least 1.5x the engulfed candle's body (`ENGULF_BODY_MULT` in `patterns.py`). Engulfing trades are taken only after the engulfing candle has closed: a forming candle never triggers one.
 * **5m confirmation:** EMA 12/26, MACD 12/26/9, RSI, ADX, OBV. Each is editable in `filters.json` (5m group). **A value of 0 turns that indicator off:** `EMA_FAST`/`EMA_SLOW` (either 0 = EMA check off), `MACD_FAST`/`MACD_SLOW`/`MACD_SIGNAL` (any 0 = MACD off), `OBV_EMA`, `ADX_MIN`, and RSI (`RSI_LO` and `RSI_HI` both 0 = RSI off; a single 0 only drops that bound).
 * **Initial stop = breakout candle low (long) / high (short), wick included.** The trade is skipped if that stop is more than 5% from entry (`MAX_STOP_PCT`); the stop is never placed looser than 5%.
@@ -39,7 +39,7 @@ Every pass reads real positions and stops and checks the price about every 10 se
 * **Entry to +5%:** the initial stop is the breakout candle low/high, capped at 5% from entry. Until +5%,
   a 15m candle closing back through the breakout level closes the trade.
 * **Trailing is measured from the best price since entry:** the highest high (long) or lowest low (short) after the trade opened, not from the current price, so a spike that pulls back still locks profit.
-* **Trailing stop (ATR_TRAIL=1, default):** from entry, the stop sits 2 x ATR(14) of 15m candles below the best high (long) or above the best low (short) while the best price is up to 5% past entry, and 3 x ATR once it is more than 5% past entry (`ATR_MULT`, `ATR_MULT_BIG`, `BIG_GAIN_PCT` in `trail.py`). The stop never moves down, so when the multiple switches to 3 it waits for a new high before moving. It is never looser than the initial stop and only ever moves in the trade's favour. Recalculated on each new 15m candle. Set `ATR_TRAIL=0` to return to the old profit ladder.
+* **Trailing stop (ATR_TRAIL=1, default):** the stop stays at the initial stop until the best price is at least 1% past entry (`ATR_ACTIVATE_PCT` in the `trail` block of `filters.json`). From then on it sits 3 x ATR(14) of 15m candles below the best high (long) or above the best low (short) (`ATR_MULT`, same `trail` block; `ATR_PERIOD` sets the ATR length). It never moves down and is never looser than the initial stop. Recalculated on each new 15m candle. Set `ATR_TRAIL=0` to return to the old profit ladder.
 The stop is replaced safely. No take-profit is placed (`USE_TARGET=1` restores it).
 No take-profit is placed (`USE_TARGET=1` restores it). `-2021` is handled by `STOP_2021_POLICY=clamp`.
 
@@ -55,7 +55,7 @@ Set in `filters.json`, group `"pattern"` (also the dashboard's Settings panel an
   (Bearish Engulfing, Shooting Star, Evening Star, Three Black Crows).
   **Entry confirmation for all eight candlestick patterns (Hammer, Shooting Star, Bullish / Bearish Engulfing, Morning / Evening Star, Three White Soldiers, Three Black Crows; `CONFIRM_5M_PATTERN`, default 1, 0 = off): only the BTC 15m check below. There is no 1m structure check and no 5m EMA check.**
   **BTC 15m check (all eight candlestick patterns; chart patterns and breakouts are not affected):** on the last closed BTCUSDT 15m candles a long needs EMA 9 above EMA 21 and a short needs EMA 9 below EMA 21. Nothing else is checked (no RSI, no close vs EMA 20, no EMA 20 vs EMA 50). At least 30 closed BTC 15m candles are read. It is controlled by the `CONFIRM_5M_PATTERN` switch (0 = off).
-  **Location rule (support and resistance zones, not the 50-candle range). Zones come from pivots: a swing low or high has 3 candles on each side, and pivots within 0.30% of each other form one zone, which needs at least 2 touches. Bullish patterns (Hammer, Bullish Engulfing, Morning Star, Three White Soldiers) need their lowest low inside a support zone. Bearish patterns (Shooting Star, Bearish Engulfing, Evening Star, Three Black Crows) need their highest high inside a resistance zone. A price counts as inside a zone within 0.30% of its band. No zone, no trade.**
+  **Candlestick patterns need no support / resistance range.** They are judged on their own shape, wherever they form.
 * **Engulfing patterns: volume rule.** The engulfing candle's volume must be at least 1.5x the average volume of the 20 candles before it. Set by `ENGULF_VOLUME_MULT` (1.5) and `ENGULF_VOL_LOOKBACK` (20) in `patterns.py`.
 * **Chart patterns: breakout, then retest, then confirmation.** Entry is not taken on the breakout candle itself.
   1. The breakout candle closes through the pattern level (long: previous close <= level < close; short: the reverse),
@@ -66,7 +66,7 @@ Set in `filters.json`, group `"pattern"` (also the dashboard's Settings panel an
   Entry is at that confirmation close. Forming patterns never trade.
   Long: Double Bottom, Triple Bottom, Inverse Head & Shoulders, Ascending Triangle, Falling Wedge, Symmetrical Triangle (upward break), Bullish Flag.
   Short: Double Top, Triple Top, Head & Shoulders, Descending Triangle, Rising Wedge, Symmetrical Triangle (downward break), Bearish Flag.
-  **Chart patterns need no support / resistance range.** They are judged on their own shape, wherever they form. Only candlestick patterns use the zone rule above.
+  **Chart patterns need no support / resistance range.** They are judged on their own shape, wherever they form. Candlestick patterns need no zone either.
 * Entry price = latest closed 15m close (market order in live mode).
 
 ### Stop loss
@@ -77,7 +77,7 @@ Set in `filters.json`, group `"pattern"` (also the dashboard's Settings panel an
 ### Exit
 * **Before +5% gain:** the stop above, or a closed 15m candle that closes back through the breakout level:
   candlestick - the open of the pattern's last candle; chart - the neckline or trend line.
-* **Trailing:** the trailing stop (2 x ATR(14) of 15m candles from the best price up to +5%, 3 x ATR above +5%; never looser than the initial stop). No take-profit order.
+* **Trailing:** the trailing stop (3 x ATR(14) of 15m candles from the best price, active once the best price is 1% past entry; never looser than the initial stop). No take-profit order.
 * When the stop is hit the trade closes and the Telegram close message is sent.
 
 ### Telegram and chart

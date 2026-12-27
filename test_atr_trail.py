@@ -1,4 +1,4 @@
-"""2 x ATR trailing stop: the ATR function, the stop formula, and the paper-trade manage() in both
+"""3 x ATR trailing stop (active from +1%): the ATR function, the stop formula, and the paper-trade manage() in both
 scanners (extracted from the files, run with stubs). Run: python3 test_atr_trail.py"""
 import ast
 import types
@@ -19,36 +19,28 @@ assert abs(a - (2 * 13 + 4) / 14) < 1e-9
 print("ok  Wilder smoothing: (2*13 + 4)/14 =", round(a, 4))
 
 # ---------- stop formula ----------
-# multiple: 2 ATR up to +5%, 3 ATR above +5% (boundary exactly 5% still uses 2)
-assert trail.atr_mult("long", 100, 104) == 2.0
-assert trail.atr_mult("long", 100, 105) == 2.0            # exactly 5%: not "more than 5%"
-assert trail.atr_mult("long", 100, 105.01) == 3.0
-assert trail.atr_mult("short", 100, 96) == 2.0
-assert trail.atr_mult("short", 100, 94) == 3.0
-print("ok  2 ATR up to +5%, 3 ATR above +5% (exactly 5% stays 2)")
+# multiple is always 3 ATR; the ATR trail only starts once the best price is 1% past entry
+assert trail.atr_mult("long", 100, 104) == 3.0 and trail.atr_mult("short", 100, 90) == 3.0
+assert trail.atr_active("long", 100, 101) and not trail.atr_active("long", 100, 100.99)
+assert trail.atr_active("short", 100, 99) and not trail.atr_active("short", 100, 99.01)
+assert trail.atr_active("long", 100, 101.0000001)            # rounding: exactly 1% counts
+print("ok  3 ATR always; ATR trail active from exactly +1%")
 
-# long best high 104 (+4%): 104 - 2*2 = 100. Best high 110 (+10%): 110 - 3*2 = 104.
-assert abs(trail.atr_stop("long", 100, 104, 2.0, init_stop=98.0) - 100.0) < 1e-9
+# below +1% the stop is the initial stop, whatever the ATR is
+assert abs(trail.atr_stop("long", 100, 100.99, 0.5, init_stop=98.0) - 98.0) < 1e-9
+assert abs(trail.atr_stop("short", 100, 99.01, 0.5, init_stop=102.0) - 102.0) < 1e-9
+# at +1% the trail starts: long 101 - 3 x 0.5 = 99.5; short 99 + 3 x 0.5 = 100.5
+assert abs(trail.atr_stop("long", 100, 101, 0.5, init_stop=98.0) - 99.5) < 1e-9
+assert abs(trail.atr_stop("short", 100, 99, 0.5, init_stop=102.0) - 100.5) < 1e-9
+print("ok  below +1% the initial stop holds; from +1% the stop is best -/+ 3 ATR")
+
+# ATR 2: long best 104 -> 3 ATR gives 98 (initial stop 98 wins); best 110 -> 104
+assert abs(trail.atr_stop("long", 100, 104, 2.0, init_stop=98.0) - 98.0) < 1e-9
 assert abs(trail.atr_stop("long", 100, 110, 2.0, init_stop=98.0) - 104.0) < 1e-9
-# short best low 96 (-4%): 96 + 4 = 100. Best low 90 (-10%): 90 + 6 = 96.
-assert abs(trail.atr_stop("short", 100, 96, 2.0, init_stop=102.0) - 100.0) < 1e-9
+# short: best 96 -> 102 (initial stop 102 wins); best 90 -> 96
+assert abs(trail.atr_stop("short", 100, 96, 2.0, init_stop=102.0) - 102.0) < 1e-9
 assert abs(trail.atr_stop("short", 100, 90, 2.0, init_stop=102.0) - 96.0) < 1e-9
-print("ok  long 104 - 2 ATR = 100; long 110 - 3 ATR = 104; short mirror")
-
-# switching to 3 ATR does not loosen the stop: at +5% the stop is 101 (2 ATR below 105);
-# at +6% the 3-ATR candidate is 100, which is lower, so the stop stays at 101 until a new high.
-stop = trail.atr_stop("long", 100, 105, 2.0, init_stop=98.0)
-assert abs(stop - 101.0) < 1e-9
-cand = trail.atr_stop("long", 100, 106, 2.0, init_stop=98.0)
-assert abs(cand - 100.0) < 1e-9 and not trail.tighter("long", cand, stop)
-stop = trail.atr_stop("long", 100, 110, 2.0, init_stop=98.0)
-assert abs(stop - 104.0) < 1e-9
-print("ok  crossing +5% does not drop the stop; new highs move it again at 3 ATR")
-
-# never looser than the initial stop: best = entry, ATR 10 -> 80, but the initial stop 98 holds
-assert abs(trail.atr_stop("long", 100, 100, 10.0, init_stop=98.0) - 98.0) < 1e-9
-assert abs(trail.atr_stop("short", 100, 100, 10.0, init_stop=102.0) - 102.0) < 1e-9
-print("ok  never looser than the initial stop")
+print("ok  long 110 - 3 ATR = 104; short 90 + 3 ATR = 96")
 
 # applied the way the bot does (only ever tighter), the stop never falls on a pullback
 stop, seen = 98.0, []
@@ -56,7 +48,7 @@ for b in [100, 103, 102, 107, 106, 111, 104]:
     new = trail.atr_stop("long", 100, b, 2.0, init_stop=98.0)
     stop = new if trail.tighter("long", new, stop) else stop
     seen.append(stop)
-assert all(x <= y for x, y in zip(seen, seen[1:])) and seen == [98.0, 99.0, 99.0, 101.0, 101.0, 105.0, 105.0]
+assert all(x <= y for x, y in zip(seen, seen[1:])) and seen == [98.0, 98.0, 98.0, 101.0, 101.0, 105.0, 105.0]
 print("ok  with tighter(), the stop only rises: ", [round(x, 1) for x in seen])
 
 # ---------- paper-trade manage() in both scanners, run with stubs ----------
@@ -143,13 +135,13 @@ stub = types.SimpleNamespace(mark_dirty=lambda: None)
 tr = {"side": "long", "entry": 100.0, "init_stop": 98.0, "best": None}
 assert ns_live["_atr_desired"](stub, tr) == 98.0          # no ATR yet: the initial stop
 tr["atr"] = 2.0
-ns_live["_track_best"](stub, "T", tr, 104.0)
-ns_live["_track_best"](stub, "T", tr, 103.0)              # pullback: best stays 104
-assert tr["best"] == 104.0
-assert abs(ns_live["_atr_desired"](stub, tr) - 100.0) < 1e-9   # 104 - 2*2
+ns_live["_track_best"](stub, "T", tr, 110.0)
+ns_live["_track_best"](stub, "T", tr, 109.0)              # pullback: best stays 110
+assert tr["best"] == 110.0
+assert abs(ns_live["_atr_desired"](stub, tr) - 104.0) < 1e-9   # 110 - 3*2
 ss = {"side": "short", "entry": 100.0, "init_stop": 102.0, "best": None, "atr": 2.0}
-ns_live["_track_best"](stub, "T", ss, 96.0)
-ns_live["_track_best"](stub, "T", ss, 97.0)
-assert ss["best"] == 96.0 and abs(ns_live["_atr_desired"](stub, ss) - 100.0) < 1e-9
-print("ok  live: no ATR -> initial stop; best tracked; stop = best -/+ 2 ATR (at +4%)")
+ns_live["_track_best"](stub, "T", ss, 90.0)
+ns_live["_track_best"](stub, "T", ss, 91.0)
+assert ss["best"] == 90.0 and abs(ns_live["_atr_desired"](stub, ss) - 96.0) < 1e-9   # 90 + 3*2
+print("ok  live: no ATR -> initial stop; best tracked; stop = best -/+ 3 ATR (at +10%)")
 print("live ATR helper checks passed")

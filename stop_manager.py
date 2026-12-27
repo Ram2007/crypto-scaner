@@ -54,7 +54,7 @@ STRATEGIES = {
 
 # risk parameters, identical to the strategy files
 MAX_LOSS_PCT = 0.05        # the initial stop (breakout candle low/high) is never looser than 5%
-ATR_TRAIL = int(os.environ.get("ATR_TRAIL", "1"))   # 1 = trailing stop 2 x ATR(14, 15m) from the best price; 0 = old profit ladder
+ATR_TRAIL = int(os.environ.get("ATR_TRAIL", "1"))   # 1 = ATR trailing stop (3 x ATR(14, 15m) from the best price, once 1% in profit); 0 = old profit ladder
 LADDER_STEP = trail.LADDER_STEP
 LOCK_AT = 5.0       # gain % where the stop starts locking profit
 LOCK_OFFSET = 5.0   # lock = gain - 5 (+5% = breakeven, +6% = +1%, ...)
