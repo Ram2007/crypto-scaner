@@ -39,7 +39,7 @@ Every pass reads real positions and stops and checks the price about every 10 se
 * **Entry to +5%:** the initial stop is the breakout candle low/high, capped at 5% from entry. Until +5%,
   a 15m candle closing back through the breakout level closes the trade.
 * **Trailing is measured from the best price since entry:** the highest high (long) or lowest low (short) after the trade opened, not from the current price, so a spike that pulls back still locks profit.
-* **Trailing stop (ATR_TRAIL=1, default):** the stop stays at the initial stop until the best price is at least 1% past entry (`ATR_ACTIVATE_PCT` in the `trail` block of `filters.json`). From then on it sits 3 x ATR(14) of 15m candles below the best high (long) or above the best low (short) (`ATR_MULT`, same `trail` block; `ATR_PERIOD` sets the ATR length). It never moves down and is never looser than the initial stop. Recalculated on each new 15m candle. Set `ATR_TRAIL=0` to return to the old profit ladder.
+* **Trailing stop (PCT_TRAIL=1, default):** the stop stays at the initial stop until the best price is at least 1% past entry (`ACTIVATE_PCT` in the `trail` block of `filters.json`). From then on it sits 3% (`TRAIL_PCT`, same block) below the best high (long) or above the best low (short). It never moves back and is never looser than the initial stop. Set `PCT_TRAIL=0` to return to the old profit ladder.
 The stop is replaced safely. No take-profit is placed (`USE_TARGET=1` restores it).
 No take-profit is placed (`USE_TARGET=1` restores it). `-2021` is handled by `STOP_2021_POLICY=clamp`.
 
@@ -75,7 +75,7 @@ Set in `filters.json`, group `"pattern"` (also the dashboard's Settings panel an
 ### Exit
 * **Before +5% gain:** the stop above, or a closed 15m candle that closes back through the breakout level:
   candlestick - the open of the pattern's last candle; chart - the neckline or trend line.
-* **Trailing:** the trailing stop (3 x ATR(14) of 15m candles from the best price, active once the best price is 1% past entry; never looser than the initial stop). No take-profit order.
+* **Trailing:** the trailing stop (3% from the best price, active once the best price is 1% past entry; never looser than the initial stop). No take-profit order.
 * When the stop is hit the trade closes and the Telegram close message is sent.
 
 ### Telegram and chart

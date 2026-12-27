@@ -66,7 +66,7 @@ TP_PCT = 0.95              # final take profit, 95% below entry (a short cannot 
 LADDER_STEP = 5            # profit lock starts at +5% gain (breakeven at +5%)
 LOCK_CAP = 95             # lock = gain - 5, stops rising at +95% (reached at +100% gain)
 MAX_LOSS_PCT = 0.05        # hard stop: never lose more than 5% from entry
-ATR_TRAIL = int(os.environ.get("ATR_TRAIL", "1"))   # 1 = ATR trailing stop (3 x ATR(14, 15m) from the best price, once 1% in profit); 0 = old profit ladder
+PCT_TRAIL = int(os.environ.get("PCT_TRAIL", "1"))   # 1 = trailing stop TRAIL_PCT (3%) from the best price, once 1% in profit; 0 = old profit ladder
 MAX_STOP_PCT = float(os.environ.get("MAX_STOP_PCT", "5.0"))  # skip the trade if the initial stop is more than 5% from entry
 # first stop (until +5%): the +5% hard stop, or a 15m candle CLOSING above the
 # breakdown level, whichever comes first
@@ -505,7 +505,7 @@ def manage_live(sym, t):
 
 def stop_reason(t, first):
     """Exit label: the first stop (breakout candle) until the trailing stop has moved it."""
-    moved = t["step"] != 0 or (ATR_TRAIL and t.get("init_stop") is not None and t["stop"] != t["init_stop"])
+    moved = t["step"] != 0 or (PCT_TRAIL and t.get("init_stop") is not None and t["stop"] != t["init_stop"])
     return "TRAILING STOP HIT" if moved else first
 
 
@@ -527,7 +527,7 @@ def manage(sym, t):
         if t["step"] == 0 and t.get("level") is not None and cl > t["level"]:  # or a candle CLOSE above the level
             finish(sym, t, "STOP: closed back above breakdown level", cl)
             return False
-        if ATR_TRAIL:                           # best price from candle extremes; the stop is set below
+        if PCT_TRAIL:                           # best price from candle extremes; the stop is set below
             best = t.get("best", t["entry"])
             t["best"] = max(best, h) if SIDE == "long" else min(best, l)
 
@@ -541,18 +541,15 @@ def manage(sym, t):
     if (px <= t["stop"]) if long_ else (px >= t["stop"]):
         finish(sym, t, stop_reason(t, "STOP HIT (breakdown candle high)"), t["stop"])
         return False
-    if ATR_TRAIL:                               # trailing stop: 3 x ATR(14) of 15m candles from the best price, once 1% in profit
-        a = trail.atr(k)
-        if a is not None:
-            new_stop = trail.atr_stop(SIDE, t["entry"], t.get("best", t["entry"]), a,
-                                      t.get("init_stop"), MAX_LOSS_PCT)
-            if trail.tighter(SIDE, new_stop, t["stop"]):
-                t["stop"] = new_stop
-                touch()
-                if abs(new_stop - t.get("notified_stop", t["entry"])) / t["entry"] >= 0.005:
-                    t["notified_stop"] = new_stop
-                    telegram(f"{sym} {SIDE}: trailing stop moved to {new_stop:g} "
-                             f"({trail.atr_mult(SIDE, t['entry'], t.get('best', t['entry'])):g} ATR of {a:g} from best {t.get('best', t['entry']):g})")
+    if PCT_TRAIL:                               # trailing stop: TRAIL_PCT (3%) from the best price, once 1% in profit
+        new_stop = trail.trail_stop(SIDE, t["entry"], t.get("best", t["entry"]), t.get("init_stop"), MAX_LOSS_PCT)
+        if trail.tighter(SIDE, new_stop, t["stop"]):
+            t["stop"] = new_stop
+            touch()
+            if abs(new_stop - t.get("notified_stop", t["entry"])) / t["entry"] >= 0.005:
+                t["notified_stop"] = new_stop
+                telegram(f"{sym} {SIDE}: trailing stop moved to {new_stop:g} "
+                         f"({trail.TRAIL_PCT:g}% from best {t.get('best', t['entry']):g})")
         return True
     gain = (px / t["entry"] - 1) * 100 if long_ else (t["entry"] - px) / t["entry"] * 100
     step = max(0, math.floor(gain + 1e-9))             # whole-percent gain: moves every 1%

@@ -80,8 +80,7 @@
     }
   },
   "trail": {
-    "ATR_PERIOD": 14,
-    "ATR_MULT": 3.0,
-    "ATR_ACTIVATE_PCT": 1.0
+    "TRAIL_PCT": 3.0,
+    "ACTIVATE_PCT": 1.0
   }
 }

@@ -13,8 +13,8 @@ Rules:
 - A value that is not a number, not finite, out of RANGES, or not a whole number for an
   integer setting is ignored (a warning is logged) and the default is kept.
 - If the file is missing or not valid JSON, every default is used.
-- Trailing-stop (ATR) values live in the top-level \"trail\" block: {\"trail\": {\"ATR_PERIOD\": 14,
-  \"ATR_MULT\": 3.0, \"ATR_ACTIVATE_PCT\": 1.0}}. Same validation rules; see load_trail().
+- Trailing-stop values live in the top-level "trail" block: {"trail": {"TRAIL_PCT": 3.0,
+  "ACTIVATE_PCT": 1.0}}. Same validation rules; see load_trail().
 The values each scan actually used are saved in the state file ("settings"), so the
 dashboard can show what is in effect.
 """
@@ -117,9 +117,9 @@ def snapshot(side, g):
     return {k: g[k] for k in KEYS[side] if k in g}
 
 
-# Trailing-stop (ATR) settings, read from the top-level "trail" block of filters.json.
-TRAIL_RANGES = {"ATR_PERIOD": (2, 100), "ATR_MULT": (0.5, 10), "ATR_ACTIVATE_PCT": (0, 20)}
-TRAIL_INT = {"ATR_PERIOD"}
+# Trailing-stop settings, read from the top-level "trail" block of filters.json.
+TRAIL_RANGES = {"TRAIL_PCT": (0.1, 20), "ACTIVATE_PCT": (0, 20)}
+TRAIL_INT = set()
 
 
 def load_trail(defaults):

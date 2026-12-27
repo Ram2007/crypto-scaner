@@ -55,55 +55,32 @@ def lock_pct(step):
     return min(step, LADDER_STEP + LOCK_CAP) - LOCK_OFFSET
 
 
-# ATR trailing-stop settings, editable in filters.json (top-level "trail" block):
-#   ATR_PERIOD = Wilder ATR period on 15m candles; ATR_MULT = ATRs from the best price;
-#   ATR_ACTIVATE_PCT = the ATR trail starts once the best price is at least this % past entry.
+# Trailing-stop settings, editable in filters.json (top-level "trail" block):
+#   TRAIL_PCT    = trail distance in % from the best price (the stop sits this far below the best high
+#                  for a long, above the best low for a short);
+#   ACTIVATE_PCT = the trail starts once the best price is at least this % past entry.
 import filters_cfg
 
-_TRAIL = filters_cfg.load_trail({"ATR_PERIOD": 14, "ATR_MULT": 3.0, "ATR_ACTIVATE_PCT": 1.0})
-ATR_PERIOD = _TRAIL["ATR_PERIOD"]
-ATR_MULT = _TRAIL["ATR_MULT"]
-ATR_ACTIVATE_PCT = _TRAIL["ATR_ACTIVATE_PCT"]
+_TRAIL = filters_cfg.load_trail({"TRAIL_PCT": 3.0, "ACTIVATE_PCT": 1.0})
+TRAIL_PCT = _TRAIL["TRAIL_PCT"]
+ACTIVATE_PCT = _TRAIL["ACTIVATE_PCT"]
 
 
-def atr_mult(side, entry, best):
-    """ATR multiple for the trailing stop: always ATR_MULT (3)."""
-    return ATR_MULT
-
-
-def atr_active(side, entry, best):
-    """True once the best price since entry is at least ATR_ACTIVATE_PCT (1%) in profit.
+def trail_active(side, entry, best):
+    """True once the best price since entry is at least ACTIVATE_PCT (1%) in profit.
     Before that the stop stays at the initial stop. Rounded so 101/100 counts as exactly 1%."""
-    return round(gain_pct(side, entry, best), 9) >= ATR_ACTIVATE_PCT
+    return round(gain_pct(side, entry, best), 9) >= ACTIVATE_PCT
 
 
-def atr(klines, period=ATR_PERIOD):
-    """Wilder's ATR over [open_time, open, high, low, close, ...] klines, oldest first.
-    None when there are not enough candles."""
-    if len(klines) < period + 1:
-        return None
-    trs = []
-    for i in range(1, len(klines)):
-        h, l = float(klines[i][2]), float(klines[i][3])
-        pc = float(klines[i - 1][4])
-        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
-    a = sum(trs[:period]) / period
-    for x in trs[period:]:
-        a = (a * (period - 1) + x) / period
-    return a
-
-
-def atr_stop(side, entry, best, atr_value, init_stop=None, max_loss=0.05, mult=None):
-    """Trailing stop = best price (highest high for a long, lowest low for a short) minus
-    (plus) 3 x ATR. Until the best price is 1% past entry the stop is just the initial stop.
-    Never looser than the initial stop. The caller keeps it monotone (tighter() only)."""
+def trail_stop(side, entry, best, init_stop=None, max_loss=0.05):
+    """Trailing stop = best price minus (plus) TRAIL_PCT %. Until the trail is active the stop is
+    the initial stop. Never looser than the initial stop. The caller keeps it monotone (tighter() only)."""
     first = initial_stop(side, entry, max_loss, init_stop)
-    if not atr_active(side, entry, best):
+    if not trail_active(side, entry, best):
         return first
-    if mult is None:
-        mult = atr_mult(side, entry, best)
-    base = best - mult * atr_value if is_long(side) else best + mult * atr_value
-    return max(base, first) if is_long(side) else min(base, first)
+    if is_long(side):
+        return max(best * (1 - TRAIL_PCT / 100), first)
+    return min(best * (1 + TRAIL_PCT / 100), first)
 
 
 def hard_stop(side, entry, max_loss):
