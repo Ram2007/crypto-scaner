@@ -64,6 +64,7 @@ LEVEL_TF_MS = 15 * 60 * 1000
 POLL = float(os.environ.get("POLL_SECONDS", "10"))
 NO_TARGET = os.environ.get("USE_TARGET", "0") != "1"      # no take-profit orders
 LEVEL_EXIT = os.environ.get("LEVEL_EXIT", "candle").strip().lower()
+SPOT_STOP_EXIT = os.environ.get("SPOT_STOP_EXIT", "1") == "1"   # 1 = close the futures position when the SPOT price reaches the stop
 ADOPT_ORPHANS = os.environ.get("ADOPT_ORPHANS", "0") == "1"
 FUTURES_FALLBACK = os.environ.get("FUTURES_PRICE_FALLBACK", "1") == "1"
 CLOSED_KEEP_MS = 7 * 86400 * 1000
@@ -404,6 +405,9 @@ class StopManager:
         now = self._now_ms()
         px = self._current_price(sym, tr, ps, prices)
         if px is not None:
+            self._spot_stop_exit(sym, tr, px)
+            if tr.get("pending_reason"):
+                return
             self._level_exit(sym, tr, now, px)
             if tr.get("pending_reason"):
                 return
@@ -426,6 +430,21 @@ class StopManager:
         self._after_stop(sym, tr, res, desired)
         if NO_TARGET and res["status"] not in ("closed", "triggered"):
             fx.cancel_targets(sym, side, orders)      # this bot sets no take-profit
+
+    def _spot_stop_exit(self, sym, tr, px):
+        """Close the futures position as soon as the current price (Spot, or mark for
+        Futures-only symbols) is through the stop. The resting exchange stop stays as a backup."""
+        if not SPOT_STOP_EXIT or not tr.get("stop"):
+            return
+        side, stop = tr["side"], float(tr["stop"])
+        hit = px <= stop if side == "long" else px >= stop
+        if not hit:
+            return
+        log.info("SPOT STOP %s %s: price %s through stop %s -> closing futures position",
+                 sym, side, p(px), p(stop))
+        fx.close_position(sym, side)          # raises after its own retries; next cycle tries again
+        tr["pending_reason"] = "STOP: spot price hit stop level"
+        self.mark_dirty()
 
     def _current_price(self, sym, tr, ps, prices):
         """Latest price in futures price space: Spot, or - for Futures-only symbols

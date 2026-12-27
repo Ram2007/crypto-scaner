@@ -40,6 +40,7 @@ Every pass reads real positions and stops and checks the price about every 10 se
   a 15m candle closing back through the breakout level closes the trade.
 * **Trailing is measured from the best price since entry:** the highest high (long) or lowest low (short) after the trade opened, not from the current price, so a spike that pulls back still locks profit.
 * **Trailing stop (PCT_TRAIL=1, default):** the stop stays at the initial stop until the best price is at least 1% past entry (`ACTIVATE_PCT` in the `trail` block of `filters.json`). From then on it sits 3% (`TRAIL_PCT`, same block) below the best high (long) or above the best low (short). It never moves back and is never looser than the initial stop. Set `PCT_TRAIL=0` to return to the old profit ladder.
+* **Spot stop exit (`SPOT_STOP_EXIT=1`, default):** the stop manager checks the current Spot price every cycle (about 10 s). When Spot goes through the stop level, the futures position is closed at market. The exchange stop order stays on Binance Futures as a backup. Set `SPOT_STOP_EXIT=0` to use only the exchange stop.
 The stop is replaced safely. No take-profit is placed (`USE_TARGET=1` restores it).
 No take-profit is placed (`USE_TARGET=1` restores it). `-2021` is handled by `STOP_2021_POLICY=clamp`.
 
