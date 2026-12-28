@@ -9,8 +9,10 @@ Chart patterns are unchanged.
 
 Input: Binance-style klines, oldest first: [open_time, open, high, low, close, ...].
 
-No location rule: candlestick and chart patterns are judged on their own shape, wherever they form.
-Support / resistance zones (sr_zones) are still computed by the module but are not a gate. The
+Candlestick pattern detection (candle_patterns) is judged on the candle shape alone, wherever it forms.
+Candlestick ENTRIES have a location rule using the same pivot / ATR levels as gainers_gh.py and
+gainers_short.py (pivot_breakout.levels): bullish patterns only at a support level, bearish patterns only
+at a resistance level. Chart patterns have no such rule. The sr_zones function is still computed by the module but is not used as a gate. The
 50-candle high and low are NOT used.
   - engulfing patterns (bullish and bearish): the engulfing candle's body must be at least 1.5 x the
     engulfed candle's body, and its volume at least 1.5 x the average of the 20 candles before it.
@@ -18,8 +20,8 @@ Support / resistance zones (sr_zones) are still computed by the module but are n
   - symmetrical triangle: judged by the direction it breaks (up = bullish rule, down = bearish rule).
 
 Entry rule (entry_signal):
-  - candlestick patterns: the pattern completes on the latest closed 15m candle. No 1h
-    swing check and no 5m indicator check.
+  - candlestick patterns: the pattern completes on the latest closed 15m candle, and it must sit at
+    a level (bullish: support, bearish: resistance). No 1h swing check and no 5m indicator check.
   - chart patterns: breakout, then retest, then confirmation. The breakout candle needs volume at
     least 1.5 x the average of the 20 candles before it; price must come back to touch the level;
     the latest candle must close bullish (long) or bearish (short) beyond the level. Entry is at
@@ -30,6 +32,8 @@ This module does not place orders. The scanners call entry_signal() and decide.
 """
 
 import time
+
+import pivot_breakout as pb
 
 # ---------- candlestick thresholds (fractions of a candle's high-low range) ----------
 TOL_PCT = 0.003        # "nearly equal" highs/lows: within 0.3% of price (tweezers)
@@ -539,6 +543,16 @@ def chart_patterns(k):
 # Entry rule used by the scanners
 # =====================================================================
 
+def _location_ok(stop, want, lv):
+    """Location rule for candlestick entries: a bullish pattern must sit at a support level, a bearish
+    pattern at a resistance level. 'At' = the pattern's extreme (stop: its lowest low for bullish, its
+    highest high for bearish) lies within one level thickness of the level's price.
+    lv = (support prices, resistance prices, thickness) from pivot_breakout.levels()."""
+    sup, res, thick = lv
+    if want == "bullish":
+        return any(abs(stop - L) <= thick for L in sup)
+    return any(abs(stop - L) <= thick for L in res)
+
 def entry_signal(k, side, candle_on=True, chart_on=True):
     """Entry for the scanner. side = "long" (bullish patterns) or "short" (bearish).
     Returns None or a dict:
@@ -575,12 +589,15 @@ def entry_signal(k, side, candle_on=True, chart_on=True):
     if candle_on and float(k[-1][0]) + 900000 <= time.time() * 1000:   # candle entries: finished candles only
         o_last = float(k[-1][1])
         c_last = float(k[-1][4])
+        lv = pb.levels(k)                                    # support / resistance levels (gainers' method)
         # direct candlestick entries (engulfing and the others): the pattern completes on the latest candle
         for p in candle_patterns(k):
             if p["side"] != want or p["pattern"] in CONFIRM_PATTERNS:
                 continue
             stop = p["stop"]
             if (want == "bullish" and not stop < close) or (want == "bearish" and not stop > close):
+                continue
+            if not _location_ok(stop, want, lv):             # bullish only at support, bearish only at resistance
                 continue
             start = k[-p["bars"]][0]
             return {"kind": "candle", "name": p["pattern"], "side": want, "time": t,
@@ -597,6 +614,8 @@ def entry_signal(k, side, candle_on=True, chart_on=True):
                 continue
             stop = p["stop"]
             if (want == "bullish" and not stop < close) or (want == "bearish" and not stop > close):
+                continue
+            if not _location_ok(stop, want, lv):             # bullish only at support, bearish only at resistance
                 continue
             where = "low" if want == "bullish" else "high"
             colour = "green" if want == "bullish" else "red"

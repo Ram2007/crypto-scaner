@@ -1,4 +1,5 @@
-"""Checks for the support / resistance location rule in patterns.py.
+"""Checks for the support / resistance rules in patterns.py: candlestick ENTRIES need a
+breakout of a pivot level (same rule as gainers_gh / gainers_short); candlestick DETECTION does not.
 Run: python3 test_sr_zones.py"""
 import patterns as P
 
@@ -48,8 +49,8 @@ assert P._sr_label(100.0, [], []) == "mid"
 assert P._sr_label(105.0, sup, []) == "mid"
 print("ok  label: price inside a support zone -> 'low', no zone -> 'mid'")
 
-# 4) no location gate for candlesticks: the engulfing is accepted with or without a support zone,
-#    and wherever its low sits
+# 4) no location gate for candlestick DETECTION: the engulfing is found with or without a support
+#    zone, and wherever its low sits (the S/R gate is applied to entries, see section 5)
 base = flat(110, 5) + swing_low_at(100) + flat(110, 5) + swing_low_at(100.1) + flat(110, 6)
 engulf = [(100.6, 100.7, 99.9, 100.1, 100.0),      # red candle
           (99.9, 101.6, 99.8, 101.5, 400.0)]       # green engulfing with big volume
@@ -65,5 +66,63 @@ far = base + [(101.6, 101.7, 101.0, 101.1, 100.0), (101.0, 102.6, 100.9, 102.5, 
 far_got = {r["pattern"] for r in P.candle_patterns(K(far))}
 assert "Bullish Engulfing" in far_got, far_got
 print("ok  no gate: engulfing well above support -> accepted")
+
+# 5) candlestick ENTRIES have a location rule: bullish only at support, bearish only at resistance
+def support_base():
+    # swing low at 95 = support; flat trading at 100 after it
+    rows = [(100.0, 100.2, 99.8, 100.0)] * 20
+    rows.append((100.0, 100.1, 95.0, 99.9))
+    rows += [(100.0, 100.2, 99.8, 100.0)] * 25
+    return rows
+
+def resistance_base():
+    # swing high at 105 = resistance; flat trading at 100 after it
+    rows = [(100.0, 100.2, 99.8, 100.0)] * 20
+    rows.append((100.0, 105.0, 99.9, 100.1))
+    rows += [(100.0, 100.2, 99.8, 100.0)] * 25
+    return rows
+
+def bull_engulf_entry(base, low_red, confirm_close=96.8):
+    # red candle (its low = low_red), bullish engulfing with big volume, green confirmation
+    rows = base + [(96.0, 96.2, low_red, 95.4, 100.0) if low_red < 99 else (100.4, 100.5, 99.9, 100.0, 100.0),
+                   (95.2, 96.6, 95.1, 96.5, 400.0) if low_red < 99 else (99.9, 104.6, 99.8, 104.3, 400.0),
+                   (96.5, 97.0, 96.3, confirm_close, 100.0) if low_red < 99 else (104.3, 106.8, 104.2, 106.5, 100.0)]
+    return P.entry_signal(K(rows), "long", candle_on=True, chart_on=False)
+
+def bear_engulf_entry(base, high_green, bear_close=103.0):
+    # green candle, bearish engulfing with big volume (its high = the pattern high), red confirmation
+    if high_green > 101:
+        rows = base + [(104.0, 105.0, 103.8, 104.6, 100.0),
+                       (104.8, 105.0, 103.5, 103.6, 400.0),
+                       (103.5, 103.6, 102.8, bear_close, 100.0)]
+    else:
+        rows = base + [(99.6, 100.1, 99.5, 100.0, 100.0),
+                       (100.1, 100.2, 95.7, 95.9, 400.0),
+                       (95.9, 96.0, 94.4, 94.5, 100.0)]
+    return P.entry_signal(K(rows), "short", candle_on=True, chart_on=False)
+
+# bullish engulfing whose low sits on the support at 95 -> entry
+s_at = bull_engulf_entry(support_base(), 95.0)
+assert s_at and s_at["name"] == "Bullish Engulfing" and s_at["kind"] == "candle", s_at
+# the same bullish engulfing down at 100 (no support there) -> no entry
+assert bull_engulf_entry(support_base(), 99.8) is None
+print("ok  bullish candle entry only when the pattern sits at support")
+
+# bearish engulfing whose high sits on the resistance at 105 -> entry
+b_at = bear_engulf_entry(resistance_base(), 105.0)
+assert b_at and b_at["name"] == "Bearish Engulfing" and b_at["side"] == "bearish", b_at
+# the same bearish engulfing with its high at 100.2 (no resistance there) -> no entry
+assert bear_engulf_entry(resistance_base(), 100.2) is None
+print("ok  bearish candle entry only when the pattern sits at resistance")
+
+# a bullish pattern at resistance is not an entry (wrong side of the rule)
+assert bull_engulf_entry(resistance_base(), 99.8) is None
+print("ok  bullish pattern at resistance: no entry")
+
+# levels come from the same pivot / ATR method the gainers scripts use
+import pivot_breakout as pb
+sup, res, thick = pb.levels(K(support_base()))
+assert any(abs(L - 95.0) < 1e-9 for L in sup) and thick > 0, (sup, thick)
+print("ok  levels: the swing low at 95 is a support level (pivot_breakout.levels)")
 
 print("\nall S/R zone checks passed")

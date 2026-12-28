@@ -112,6 +112,10 @@ assert "Bullish Engulfing" not in engulf([(10.0, 10.5, 9.0, 9.2), (9.0, 10.2, 8.
 print("ok  engulfing: body 2.25x accepted, 1.25x rejected")
 
 # ---- entries (all candles are old, so they count as finished) ----
+# these tests check the candlestick SHAPE and entry close; the support / resistance breakout gate is
+# tested with real levels in test_sr_zones.py, so it is switched off here
+P._location_ok = lambda stop, want, lv: True
+
 hist_down = falling
 hist_up = rising
 

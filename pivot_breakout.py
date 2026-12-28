@@ -10,7 +10,8 @@ How it works (same rules as the indicator):
       support:    close < level - thickness  -> breakdown (short)
     A broken level is removed.
 
-Used by gainers_gh.py (resistance breakout) and gainers_short.py (support breakdown).
+Used by gainers_gh.py (resistance breakout), gainers_short.py (support breakdown), and
+patterns.py (candlestick location: bullish at support, bearish at resistance; see levels()).
 Kline rows: [open_time, open, high, low, close, volume, ...] (strings are fine).
 """
 
@@ -106,3 +107,32 @@ def breakout(k, side):
     if len(k) < MIN_CANDLES:
         return None
     return _walk(k, side)
+
+
+def levels(k):
+    """Active levels after the latest candle: (support prices, resistance prices, thickness).
+    Same pivot / ATR rules as breakout(). A level is dropped once a candle closes beyond it by more
+    than its thickness. Thickness is the latest candle's ZONE_MULT x ATR. Too little history -> ([], [], 0.0)."""
+    if len(k) < MIN_CANDLES:
+        return [], [], 0.0
+    highs = [float(r[2]) for r in k]
+    lows = [float(r[3]) for r in k]
+    closes = [float(r[4]) for r in k]
+    atr = _atr_series(highs, lows, closes)
+    res, sup = [], []
+    for i in range(len(k)):
+        a = atr[i]
+        if a is None:
+            continue
+        thick, tol = a * ZONE_MULT, a * MERGE_MULT
+        p = i - LEN_R
+        if p >= LEN_L:
+            if _is_pivot_high(highs, p):
+                _add_level(res, highs[p], tol)
+            if _is_pivot_low(lows, p):
+                _add_level(sup, lows[p], tol)
+        px = closes[i]
+        res[:] = [L for L in res if px <= L + thick]
+        sup[:] = [L for L in sup if px >= L - thick]
+    last = atr[-1]
+    return sup, res, (last * ZONE_MULT if last is not None else 0.0)
