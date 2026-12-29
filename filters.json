@@ -80,7 +80,7 @@
     }
   },
   "trail": {
-    "TRAIL_PCT": 3.0,
+    "TRAIL_PCT": 2.0,
     "ACTIVATE_PCT": 1.0
   }
 }
